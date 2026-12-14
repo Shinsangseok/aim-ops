@@ -1,0 +1,15 @@
+# {{ item.name }} 전용 설정: 개인 키 포함. 본인에게만 1:1 전달 (Git·단체방 금지)
+[Interface]
+PrivateKey = {{ peer_priv.results[i].content | b64decode | trim }}
+Address = {{ item.ip }}/32
+{% if dns_server %}
+DNS = {{ dns_server }}
+{% endif %}
+MTU = {{ mtu }}
+
+[Peer]
+PublicKey = {{ server_pub.stdout }}
+PresharedKey = {{ peer_psk.results[i].content | b64decode | trim }}
+Endpoint = {{ endpoint }}
+AllowedIPs = {{ vpc_cidr }}, {{ vpn_cidr }}
+PersistentKeepalive = 25

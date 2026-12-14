@@ -30,6 +30,8 @@ sudo wg show                                # 접속 상태 (latest handshake)
 ```
 각 스크립트 맨 위의 변수를 환경에 맞게 수정한다.
 
+> Ansible로도 같은 설치·피어 관리를 할 수 있다(멱등, 개발자 목록을 파일로 관리). [ansible/README.md](ansible/README.md)
+
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `VPN_CIDR` / `VPN_PREFIX` | `10.99.0.0/24` / `10.99.0` | VPN 대역 (VPC와 겹치면 안 됨) |

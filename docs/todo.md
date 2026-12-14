@@ -29,7 +29,9 @@
 ## 남은 작업
 - [ ] 도구 준비 후 sg-ci에 `원격: sg-vpn` → 도구 포트 허용 → V4 완료
 - [ ] V5 (Split Tunnel), V6 (피어 삭제), V7 (미등록 키 차단), V8 (재부팅 후 자동 복구)
-- [ ] Ansible 전환 (서버 설정을 플레이북으로, 개발자 목록을 변수로 관리)
+- [x] Ansible 플레이북 작성·테스트 (`ansible/`, 테스트 환경에서 기존 키 유지·멱등·추가/삭제 확인)
+- [ ] server-vpn에서 Ansible 실제 적용 (`--check --diff` → 적용 → 재실행 `changed=0`)
+- [ ] server-ci 앞 nginx 리버스 프록시 (팀 동의 후, 도구 바인딩 변경 없이 이름으로 접속)
 - [ ] BIND9 (`*.aim.internal`) 설치 → 저장소 `dns/`, 클라이언트 `DNS_SERVER` 설정
 - [ ] CoreDNS: `aim.internal` → BIND9 조건부 전달
 - [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http)

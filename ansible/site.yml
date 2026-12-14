@@ -1,0 +1,170 @@
+# WireGuard VPN Gateway (Rocky 9)
+# 실행: sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml
+# 미리보기: 위 명령 끝에 --check --diff
+- name: WireGuard VPN Gateway
+  hosts: vpn
+  become: true
+  vars:
+    wg_dir: /etc/wireguard
+    wan_if: "{{ ansible_default_ipv4.interface }}"   # 기본 경로 NIC (보통 eth0)
+    peer_names: "{{ peers | map(attribute='name') | list }}"
+    wg_manage_service: true   # false면 systemd 조작을 건너뜀 (테스트용)
+
+  tasks:
+    - name: 개발자 목록 검사 (이름 형식, 이름·IP 중복)
+      ansible.builtin.assert:
+        that:
+          - peers | map(attribute='name') | select('match', '^[a-zA-Z0-9_-]+$') | list | length == peers | length
+          - peer_names | unique | length == peer_names | length
+          - peers | map(attribute='ip') | unique | list | length == peers | length
+          - vpn_server_ip not in (peers | map(attribute='ip') | list)
+        fail_msg: "peers 목록 확인: 이름은 영문·숫자·-·_ 만, 이름과 ip는 중복 불가, ip에 서버 주소 사용 불가"
+
+    - name: 패키지 설치
+      ansible.builtin.dnf:
+        name: [wireguard-tools, nftables]
+        state: present
+      tags: pkg
+
+    - name: IP 포워딩 설정 파일
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-wireguard.conf
+        content: "net.ipv4.ip_forward = 1\n"
+        mode: "0644"
+      notify: apply sysctl
+
+    - name: 디렉터리 (root만 접근)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - "{{ wg_dir }}"
+        - "{{ wg_dir }}/clients"
+        - "{{ wg_dir }}/peers"
+
+    # ---------- 서버 키 (있으면 그대로 사용) ----------
+    - name: 서버 개인 키 생성 (최초 1회)
+      ansible.builtin.shell: umask 077 && wg genkey > {{ wg_dir }}/server.key
+      args:
+        creates: "{{ wg_dir }}/server.key"
+      check_mode: false
+
+    - name: 서버 개인 키 읽기
+      ansible.builtin.slurp:
+        src: "{{ wg_dir }}/server.key"
+      register: server_key
+
+    - name: 서버 공개 키
+      ansible.builtin.shell: wg pubkey < {{ wg_dir }}/server.key | tee {{ wg_dir }}/server.pub
+      register: server_pub
+      changed_when: false
+      check_mode: false
+
+    # ---------- 개발자 키 ----------
+    - name: 개발자별 키 디렉터리
+      ansible.builtin.file:
+        path: "{{ wg_dir }}/peers/{{ item.name }}"
+        state: directory
+        mode: "0700"
+      loop: "{{ peers }}"
+      check_mode: false
+
+    # 셸 스크립트(wg-add-peer.sh)로 이미 발급한 사람은 기존 키를 가져와서 설정 파일을 다시 보낼 필요가 없게 한다
+    - name: 기존 발급자 키 이전 (clients/<이름>.conf → peers/<이름>/)
+      ansible.builtin.shell: |
+        set -e; umask 077
+        sed -n 's/^PrivateKey = //p'   {{ wg_dir }}/clients/{{ item.name }}.conf > {{ wg_dir }}/peers/{{ item.name }}/private.key
+        sed -n 's/^PresharedKey = //p' {{ wg_dir }}/clients/{{ item.name }}.conf > {{ wg_dir }}/peers/{{ item.name }}/psk
+      args:
+        creates: "{{ wg_dir }}/peers/{{ item.name }}/private.key"
+        removes: "{{ wg_dir }}/clients/{{ item.name }}.conf"
+      loop: "{{ peers }}"
+      check_mode: false
+
+    - name: 새 개발자 개인 키 생성
+      ansible.builtin.shell: umask 077 && wg genkey > {{ wg_dir }}/peers/{{ item.name }}/private.key
+      args:
+        creates: "{{ wg_dir }}/peers/{{ item.name }}/private.key"
+      loop: "{{ peers }}"
+      check_mode: false
+
+    - name: 새 개발자 PSK 생성
+      ansible.builtin.shell: umask 077 && wg genpsk > {{ wg_dir }}/peers/{{ item.name }}/psk
+      args:
+        creates: "{{ wg_dir }}/peers/{{ item.name }}/psk"
+      loop: "{{ peers }}"
+      check_mode: false
+
+    - name: 개발자 개인 키 읽기
+      ansible.builtin.slurp:
+        src: "{{ wg_dir }}/peers/{{ item.name }}/private.key"
+      loop: "{{ peers }}"
+      register: peer_priv
+
+    - name: 개발자 PSK 읽기
+      ansible.builtin.slurp:
+        src: "{{ wg_dir }}/peers/{{ item.name }}/psk"
+      loop: "{{ peers }}"
+      register: peer_psk
+
+    - name: 개발자 공개 키
+      ansible.builtin.shell: wg pubkey < {{ wg_dir }}/peers/{{ item.name }}/private.key
+      loop: "{{ peers }}"
+      register: peer_pub
+      changed_when: false
+      check_mode: false
+
+    # ---------- 설정 파일 ----------
+    - name: 서버 설정 wg0.conf
+      ansible.builtin.template:
+        src: wg0.conf.j2
+        dest: "{{ wg_dir }}/wg0.conf"
+        mode: "0600"
+      notify: reload wg0
+
+    - name: 개발자 설정 파일 clients/<이름>.conf
+      ansible.builtin.template:
+        src: client.conf.j2
+        dest: "{{ wg_dir }}/clients/{{ item.name }}.conf"
+        mode: "0600"
+      loop: "{{ peers }}"
+      loop_control:
+        index_var: i
+        label: "{{ item.name }}"
+
+    # ---------- 목록에서 빠진 사람 정리 ----------
+    - name: 기존 설정·키 목록
+      ansible.builtin.find:
+        paths: ["{{ wg_dir }}/clients", "{{ wg_dir }}/peers"]
+        patterns: "*"
+        file_type: any
+      register: existing
+
+    - name: 목록에서 빠진 사람의 설정·키 삭제
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ existing.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      when: (item.path | basename | regex_replace('\\.conf$', '')) not in peer_names
+
+    - name: wg-quick@wg0 부팅 시 자동 시작 + 실행
+      ansible.builtin.systemd:
+        name: wg-quick@wg0
+        enabled: true
+        state: started
+      tags: service
+      when: wg_manage_service | bool
+
+  handlers:
+    - name: apply sysctl
+      ansible.builtin.command: sysctl -q -p /etc/sysctl.d/99-wireguard.conf
+
+    # reload = wg syncconf: 접속 중인 사람을 끊지 않고 피어 변경만 반영
+    - name: reload wg0
+      ansible.builtin.systemd:
+        name: wg-quick@wg0
+        state: reloaded
+      when: wg_manage_service | bool

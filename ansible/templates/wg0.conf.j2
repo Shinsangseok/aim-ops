@@ -1,0 +1,16 @@
+# Ansible이 관리하는 파일: 직접 고치지 말고 group_vars/vpn.yml을 고친 뒤 플레이북 실행
+[Interface]
+Address = {{ vpn_server_ip }}/{{ vpn_cidr.split('/')[1] }}
+ListenPort = {{ wg_port }}
+PrivateKey = {{ server_key.content | b64decode | trim }}
+# VPN 클라이언트 → VPC 트래픽을 이 VM의 사설 IP로 바꿔 보냄(SNAT). VPC 라우팅 변경 불필요
+PostUp   = nft add table ip wgnat; nft add chain ip wgnat post '{ type nat hook postrouting priority 100; }'; nft add rule ip wgnat post ip saddr {{ vpn_cidr }} oifname "{{ wan_if }}" masquerade
+PostDown = nft delete table ip wgnat
+{% for p in peers %}
+
+# peer: {{ p.name }}
+[Peer]
+PublicKey = {{ peer_pub.results[loop.index0].stdout }}
+PresharedKey = {{ peer_psk.results[loop.index0].content | b64decode | trim }}
+AllowedIPs = {{ p.ip }}/32
+{% endfor %}
