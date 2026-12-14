@@ -13,6 +13,7 @@
 | V7 | 키 미등록 접속 차단 | 등록 안 된 키로 연결 | 응답 없음 | | |
 | V8 | 재부팅 후 자동 복구 | VM 중지·시작 후 아무 조치 없이 클라이언트 연결 → `ping 10.10.1.77` | 응답 | | |
 | V9 | VPN 경유 관리 SSH | (PC, VPN 연결) `ssh rocky@10.10.1.77` | 접속 (SG에 관리자 공인 IP 규칙 없이) | ✅ 접속 | 2026-12-14 |
+| V10 | Ansible 멱등성 (실서버) | `sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml` 2회 | 2회차 `changed=0`, VPN 접속 유지 | ✅ 1회차 `changed=3`(주석 반영·reload), 2회차 `changed=0`, VPN 경유 SSH 유지 | 2026-12-14 |
 
 ## 메모
 - 이미지에 firewalld가 없어 방화벽 단계는 건너뜀. 접근 통제는 보안 그룹(sg-vpn)이 담당하고, NAT는 wg0의 PostUp(nftables)으로 적용됨 (`sudo nft list table ip wgnat`로 확인).

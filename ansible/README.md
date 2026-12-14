@@ -44,6 +44,18 @@ peers:
 - 보안 그룹, FIP, DuckDNS는 플레이북이 관리하지 않는다 (콘솔 작업, 루트 README "사전 준비" 참고)
 - VPN 경유 SSH로 접속한 상태에서 실행해도 된다. 만약 VPN이 끊기면 sg-vpn에 임시로 `TCP 22, 내 공인 IP/32`를 추가해 FIP로 접속한다
 
+## 키 교체 (키가 노출됐을 때)
+서버 키가 바뀌면 **모든 개발자 설정 파일을 다시 보내야** 한다. VPN을 거쳐 접속한 상태에서 하면 교체 순간 접속이 끊기므로, sg-vpn에 임시 규칙(`TCP 22, 관리자 공인 IP/32`)을 넣고 **FIP로 SSH 접속**해서 진행한다.
+```bash
+sudo rm -f /etc/wireguard/server.key /etc/wireguard/server.pub      # 서버 키 교체 시
+sudo rm -rf /etc/wireguard/peers/<이름> /etc/wireguard/clients/<이름>.conf   # 개발자 키 교체 시
+sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml
+sudo systemctl restart wg-quick@wg0                                  # 서버 키를 바꿨다면
+```
+새 `clients/<이름>.conf`를 1:1로 전달하고, 임시 SSH 규칙을 삭제한다.
+
+> 키를 읽는 작업은 `no_log`, 키가 들어가는 템플릿은 `diff: false`라서 `--check --diff`나 `-v`로 실행해도 키가 화면에 나오지 않는다.
+
 ## 검증 (2026-12-14, 테스트 환경)
 | 시나리오 | 결과 |
 |---|---|

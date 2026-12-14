@@ -51,6 +51,7 @@
       check_mode: false
 
     - name: 서버 개인 키 읽기
+      no_log: true
       ansible.builtin.slurp:
         src: "{{ wg_dir }}/server.key"
       register: server_key
@@ -97,12 +98,14 @@
       check_mode: false
 
     - name: 개발자 개인 키 읽기
+      no_log: true
       ansible.builtin.slurp:
         src: "{{ wg_dir }}/peers/{{ item.name }}/private.key"
       loop: "{{ peers }}"
       register: peer_priv
 
     - name: 개발자 PSK 읽기
+      no_log: true
       ansible.builtin.slurp:
         src: "{{ wg_dir }}/peers/{{ item.name }}/psk"
       loop: "{{ peers }}"
@@ -116,14 +119,16 @@
       check_mode: false
 
     # ---------- 설정 파일 ----------
-    - name: 서버 설정 wg0.conf
+    - name: 서버 설정 wg0.conf  # 키가 들어 있어 --diff 출력 끔
+      diff: false
       ansible.builtin.template:
         src: wg0.conf.j2
         dest: "{{ wg_dir }}/wg0.conf"
         mode: "0600"
       notify: reload wg0
 
-    - name: 개발자 설정 파일 clients/<이름>.conf
+    - name: 개발자 설정 파일 clients/<이름>.conf  # 키가 들어 있어 --diff 출력 끔
+      diff: false
       ansible.builtin.template:
         src: client.conf.j2
         dest: "{{ wg_dir }}/clients/{{ item.name }}.conf"
