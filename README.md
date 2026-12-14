@@ -1,0 +1,63 @@
+# aim-vpn
+
+외부 개발자가 Private Subnet의 CI/CD 도구(Gitea, Jenkins, Zot, SonarQube)에 접근하기 위한 WireGuard VPN Gateway 구축 스크립트.
+
+## 구성
+```
+개발자 PC ──UDP 51820──▶ vpn-aimw.duckdns.org (WireGuard VM, Public Subnet, FIP)
+                              │ SNAT (VM 사설 IP로 변환)
+                              ▼
+                        Infra Private Subnet: BIND9, Gitea, Jenkins, Zot, SonarQube
+```
+- **Split Tunnel**: VPC 대역만 VPN으로 보내고, 일반 인터넷은 개발자 회선을 그대로 사용
+- **SNAT 방식**: VPN 사용자의 패킷을 VM 사설 IP로 바꿔 보내므로 VPC 라우팅 테이블 변경이 필요 없음
+- 도구 VM에는 FIP를 붙이지 않음
+
+## 사전 준비 (NHN Cloud 콘솔)
+| 항목 | 설정 |
+|---|---|
+| VM | Rocky 9, Public Subnet, FIP 할당 |
+| WireGuard VM 보안 그룹 | 인바운드 UDP 51820 (0.0.0.0/0), SSH 22 (관리자 IP만) |
+| 도구 VM 보안 그룹 | 인바운드에 WireGuard VM 사설 IP 허용 (SNAT 때문) |
+| DuckDNS | `vpn-aimw` → WireGuard VM FIP |
+
+## 설치
+```bash
+sudo bash scripts/wg-server-setup.sh        # 서버 설치 (다시 실행해도 기존 피어 유지)
+sudo bash scripts/wg-add-peer.sh <이름>     # 개발자 추가 → /etc/wireguard/clients/<이름>.conf
+sudo bash scripts/wg-del-peer.sh <이름>     # 개발자 삭제 (퇴장, 키 유출 시)
+sudo wg show                                # 접속 상태 (latest handshake)
+```
+각 스크립트 맨 위의 변수를 환경에 맞게 수정한다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `VPN_CIDR` / `VPN_PREFIX` | `10.99.0.0/24` / `10.99.0` | VPN 대역 (VPC와 겹치면 안 됨) |
+| `VPC_CIDR` | `10.0.0.0/16` | 클라이언트가 VPN으로 보낼 대역 |
+| `ENDPOINT` | `vpn-aimw.duckdns.org:51820` | 클라이언트 접속 주소 |
+| `DNS_SERVER` | (비어 있음) | BIND9 준비 후 입력. 지정하면 개발자 PC의 **모든** 이름 조회가 이 서버로 감 |
+
+## 개발자 PC
+1. WireGuard 공식 클라이언트 설치
+2. 전달받은 `<이름>.conf`를 "파일에서 터널 가져오기"로 등록 후 연결
+3. `ping <도구 VM 사설 IP>`로 확인
+
+## 보안 원칙
+- 서버 키와 `clients/*.conf`(개인 키 포함)는 VM의 `/etc/wireguard/`에만 있고 **Git에 올리지 않는다** (`.gitignore`로 차단).
+- 개발자 설정 파일은 본인에게만 따로 전달한다. 단체방이나 메일 공유 금지.
+- 퇴장자나 키 유출 시 즉시 `wg-del-peer.sh`로 삭제한다.
+
+## 장애 복구 (단일 장애점 대응)
+1. 새 VM(Rocky 9) 생성 → 이 저장소 clone → `wg-server-setup.sh`
+2. 기존 FIP를 새 VM에 연결 (FIP가 그대로라 클라이언트 설정 변경 불필요)
+3. 서버 키와 피어 설정 백업이 있으면 `/etc/wireguard/`에 복원, 없으면 개발자 피어 재발급
+
+## 문제 해결
+| 증상 | 확인 |
+|---|---|
+| 핸드셰이크 안 됨 | 보안 그룹 UDP 51820, DuckDNS IP, `systemctl status wg-quick@wg0` |
+| 핸드셰이크는 되는데 ping 안 됨 | 도구 VM 보안 그룹에 WireGuard VM 사설 IP, `sysctl net.ipv4.ip_forward` = 1 |
+| 큰 파일 전송 중 멈춤 | 클라이언트 `MTU = 1420` → 1380 |
+| 집 네트워크와 대역 충돌 | `VPC_CIDR`를 실제 서브넷 단위로 좁힘 |
+
+검증 기록은 [docs/validation.md](docs/validation.md).
