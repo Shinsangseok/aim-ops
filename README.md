@@ -17,7 +17,7 @@
 | 항목 | 설정 |
 |---|---|
 | VM | Rocky 9, Public Subnet, FIP 할당 |
-| WireGuard VM 보안 그룹 | 인바운드 UDP 51820 (0.0.0.0/0), SSH 22 (관리자 IP만) |
+| WireGuard VM 보안 그룹 | 인바운드 UDP 51820 (0.0.0.0/0), SSH 22 (Bastion 사설 IP만. 평소 관리는 VPN 연결 후 `ssh rocky@<VPN VM 사설 IP>`) |
 | 도구 VM 보안 그룹 | 인바운드에 WireGuard VM 사설 IP 허용 (SNAT 때문) |
 | DuckDNS | `vpn-aimw` → WireGuard VM FIP |
 
@@ -33,7 +33,7 @@ sudo wg show                                # 접속 상태 (latest handshake)
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `VPN_CIDR` / `VPN_PREFIX` | `10.99.0.0/24` / `10.99.0` | VPN 대역 (VPC와 겹치면 안 됨) |
-| `VPC_CIDR` | `10.0.0.0/16` | 클라이언트가 VPN으로 보낼 대역 |
+| `VPC_CIDR` | `10.10.0.0/16` | 클라이언트가 VPN으로 보낼 대역 |
 | `ENDPOINT` | `vpn-aimw.duckdns.org:51820` | 클라이언트 접속 주소 |
 | `DNS_SERVER` | (비어 있음) | BIND9 준비 후 입력. 지정하면 개발자 PC의 **모든** 이름 조회가 이 서버로 감 |
 
@@ -57,7 +57,8 @@ sudo wg show                                # 접속 상태 (latest handshake)
 |---|---|
 | 핸드셰이크 안 됨 | 보안 그룹 UDP 51820, DuckDNS IP, `systemctl status wg-quick@wg0` |
 | 핸드셰이크는 되는데 ping 안 됨 | 도구 VM 보안 그룹에 WireGuard VM 사설 IP, `sysctl net.ipv4.ip_forward` = 1 |
+| ping은 되는데 도구 페이지가 안 열림 | 도구 VM에서 `sudo ss -tlnp`: `127.0.0.1:<포트>`로만 열려 있으면 VPC에서 접근 불가 → `<VM 사설 IP>:<포트>`로 바인딩 |
 | 큰 파일 전송 중 멈춤 | 클라이언트 `MTU = 1420` → 1380 |
 | 집 네트워크와 대역 충돌 | `VPC_CIDR`를 실제 서브넷 단위로 좁힘 |
 
-검증 기록은 [docs/validation.md](docs/validation.md).
+검증 기록은 [docs/validation.md](docs/validation.md), 팀원용 사용 안내는 [docs/onboarding.md](docs/onboarding.md), 남은 작업은 [docs/todo.md](docs/todo.md).

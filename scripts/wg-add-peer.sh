@@ -5,7 +5,7 @@ set -euo pipefail
 
 # ===== 환경에 맞게 수정 =====
 ENDPOINT="vpn-aimw.duckdns.org:51820"   # 또는 WireGuard VM의 FIP:51820
-VPC_CIDR="10.0.0.0/16"                  # 클라이언트가 VPN으로 보낼 대역(Split Tunnel)
+VPC_CIDR="10.10.0.0/16"                 # 클라이언트가 VPN으로 보낼 대역(Split Tunnel)
 VPN_PREFIX="10.99.0"                    # VPN 대역 앞 세 자리
 DNS_SERVER=""                           # BIND9 준비 후 IP 입력(예: 10.0.20.53). 비우면 DNS 설정 안 함
 # ===========================

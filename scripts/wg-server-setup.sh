@@ -53,4 +53,4 @@ systemctl restart wg-quick@wg0
 echo
 echo "완료: wg0 $(ip -4 -br addr show wg0 | awk '{print $3}'), UDP ${WG_PORT}, 출구 NIC ${WAN_IF}"
 echo "서버 공개키: $(cat /etc/wireguard/server.pub)"
-echo "다음: sudo bash wg-add-peer.sh <개발자이름>"
+echo "다음: sudo bash scripts/wg-add-peer.sh <개발자이름>"
