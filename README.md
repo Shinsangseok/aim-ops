@@ -70,7 +70,7 @@ server-dns는 키가 없으므로 새 VM에서 `dns.yml`만 실행하면 그대�
 ## 키 백업 (2026-12-15 결정: 암호화 파일을 관리자 PC에 보관)
 `/etc/wireguard` 전체를 gpg 대칭 암호(AES256)로 묶어 **관리자 PC에만** 둔다. 서버에는 남기지 않고, Git에는 절대 올리지 않는다. 암호는 파일과 다른 곳(비밀번호 관리자)에 보관한다.
 
-- 현재 백업: `wg-backup-20261215.tgz.gpg` (피어: sangseok)
+- 현재 백업: `wg-backup-20261215b.tgz.gpg` (피어 5명: sangseok, minseok, jiin, jeonghoon, sungil)
 - **피어를 추가·삭제할 때마다 다시 백업한다.** 새 피어의 키는 이전 백업에 없다.
 
 **만들기** (server-vpn)

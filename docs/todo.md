@@ -58,6 +58,8 @@
 - [ ] 팀원 피어 발급 시 새 설정 파일(DNS 포함) 전달. 이미 받은 사람은 `DNS = 10.10.2.16` 한 줄 추가
 - [x] 키 백업: `/etc/wireguard` gpg 암호화 파일을 관리자 PC에 보관 (`wg-backup-20261215.tgz.gpg`, 암호로 열리는지 확인, 서버 사본 삭제). 절차 README "키 백업"
 - [ ] 피어 추가·삭제 후마다 키 백업 다시 만들기
+- [x] 팀원 4명 VPN 발급 (12-15): minseok `.3`, jiin `.4`, jeonghoon `.5`, sungil `.6`. 설정 파일 1:1 전달, 키 백업 갱신(`wg-backup-20261215b`, 피어 5명)
+- [ ] 팀원별 접속 확인 (`sudo wg show`에서 피어 5개 모두 latest handshake)
 - [x] server-vpn 정리: 예전 폴더 `~/aim-vpn`·설정 복사본 `~/sangseok.conf` 삭제, `~/aim-vpn-ansible` 최신으로 pull (12-15)
 - [ ] dns-01, k8s-01 정리 + dns-labs README에 "Infra DNS는 BIND9로 이전" 기록
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
