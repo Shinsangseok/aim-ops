@@ -17,7 +17,7 @@ dns_records:
   - { name: gitea,   ip: "10.10.2.12" }   # server-ci
   - { name: jenkins, ip: "10.10.2.12" }   # server-ci
   - { name: vpn,     ip: "10.10.1.77" }   # server-vpn (관리용)
+  - { name: zot,     ip: "10.10.2.12" }   # server-ci (레지스트리 5000)
   # 위치 확정 후 추가
-  # - { name: zot,   ip: "" }
   # - { name: sonar, ip: "" }
   # - { name: s3,    ip: "" }
