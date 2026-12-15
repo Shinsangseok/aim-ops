@@ -35,7 +35,9 @@
 - [x] 기존 Nginx 설정 확인(팀원 `zot.conf`: Zot 읽기 전용 pull), 팀원 동의 → `zot.aim.internal` 이름만 추가
 - [x] `aim-internal.conf` 적용: gitea·jenkins·sonar (V18). 사본 `nginx/`
 - [x] DNS `sonar` 추가, PC(VPN) `http://sonar.aim.internal` `200`. `grafana`·`argocd`는 2단계
-- [ ] 도구별 주소 설정 (Gitea ROOT_URL, Jenkins URL, SonarQube base URL)
+- [x] Gitea `ROOT_URL`·`SSH_DOMAIN` → `gitea.aim.internal` (V20), Nginx gitea WebSocket 헤더
+- [ ] Jenkins URL `http://jenkins.aim.internal/` (Jenkins 담당자), SonarQube base URL
+- [ ] 팀원 로컬 저장소 원격 주소 변경 안내 (`git remote set-url`)
 - [x] k8s 확인: Grafana·Argo CD 모두 ClusterIP, 공개 Envoy Gateway(server-lb 경유)에는 붙이지 않기로
 - [x] Grafana 테스트 연결 (NodePort 32618, sg-k8s-worker 규칙, Nginx, DNS) → `http://grafana.aim.internal` (V19)
 - [ ] Grafana 정식 입구 결정 (k8s 담당자): 유지 / 내부 전용 Envoy Gateway / 되돌리기 (되돌리는 4가지는 `docs/internal-proxy.md`)
@@ -50,7 +52,7 @@
 - Gitea(3000·2222), Zot(5000)에 `10.10.2.12` 바인딩 추가 (`127.0.0.1` 유지). 컨테이너만 같은 설정으로 재생성, 데이터·자동 시작 그대로
 - Zot은 `jenkins-migration-net`(internal)에 더해 기본 `podman` 네트워크 연결 (internal만이면 포트 포워딩 없음)
 - 확인: k8s 노드·Pod → Gitea `200`, k8s → Zot 목록, VPN → Gitea (V4, V15). 상세 `docs/server-ci-binding.md`
-- 남은 일: 노드 containerd HTTP 레지스트리 설정(다음 작업자), Gitea `ROOT_URL`·`SSH_DOMAIN` (Jenkins 포트는 12-15 완료)
+- 남은 일: 노드 containerd HTTP 레지스트리 설정(다음 작업자). Jenkins 포트, Gitea `ROOT_URL`·`SSH_DOMAIN`은 12-15 완료
 
 ## server-ci 조사 결과 (2026-12-14)
 | 도구 | 상태 | 문제 |

@@ -112,9 +112,42 @@ sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n monitoring expose svc mo
 - 옮겨도 팀원 주소(`http://grafana.aim.internal`)는 그대로다. Nginx `upstream`과 보안 그룹만 바뀐다
 - 기존 공개 Gateway(server-lb 경유)에 붙이는 방식은 쓰지 않는다
 
+## Gitea 주소 설정 (2026-12-15 19:30)
+
+| 항목 (`/root/gitea/config/app.ini`) | 이전 | 이후 |
+|---|---|---|
+| `ROOT_URL` | `http://127.0.0.1:13000/` (팀원 SSH 터널 주소) | `http://gitea.aim.internal/` |
+| `SSH_DOMAIN` | `localhost` | `gitea.aim.internal` |
+| `SSH_PORT` | `2222` | 그대로 |
+
+```bash
+# server-ci
+sudo cp -a /root/gitea/config/app.ini /root/gitea/config/app.ini.bak-20261215b
+sudo sed -i -e 's|^ROOT_URL = http://127.0.0.1:13000/|ROOT_URL = http://gitea.aim.internal/|' -e 's|^SSH_DOMAIN = localhost|SSH_DOMAIN = gitea.aim.internal|' /root/gitea/config/app.ini
+sudo podman restart gitea_server_1
+```
+
+확인: 로그 `AppURL(ROOT_URL): http://gitea.aim.internal/`, 저장소 복제 버튼 HTTP `http://gitea.aim.internal/aimgitea/...`, SSH `ssh://git@gitea.aim.internal:2222/...` (V20)
+
+되돌리기: `sudo cp -a /root/gitea/config/app.ini.bak-20261215b /root/gitea/config/app.ini && sudo podman restart gitea_server_1`
+
+영향: Gitea가 만드는 링크가 모두 `gitea.aim.internal`(VPN 필요)로 나간다. 팀원 로컬 저장소의 원격 주소는 각자 `git remote set-url`로 바꾼다. Jenkins·Argo가 저장소를 가져오는 주소는 각자 설정에 따로 있어 영향 없음.
+
+### Git SSH는 `:2222`가 남는다
+- 포트 없는 주소는 HTTP의 Host 이름으로 나누는 방식인데 SSH에는 이름 정보가 없다
+- 22번은 server-ci 관리용 SSH가 쓰고 있다
+- 대안: HTTP 복제(포트 없음, 추천) / 개인 `~/.ssh/config`에 `Port 2222` (onboarding 참고)
+- 관리 SSH 포트를 옮기거나 Gitea 전용 IP를 붙이는 방법은 접속 끊김 위험·작업량 때문에 하지 않는다
+
+### Gitea WebSocket
+Gitea 실시간 알림(`/-/ws`)은 WebSocket이다. 처음 gitea 블록에 `Upgrade`·`Connection` 헤더가 빠져 있어 추가했다 (`proxy_http_version 1.1` 포함). 주요 기능(저장소·이슈·PR·복제)은 헤더와 무관하게 동작했다.
+
 ### 다음 단계
 - [x] DNS `sonar` 추가 (12-15 18시 전, server-dns `failed=0`, PC `200`)
-- [ ] 도구 주소 설정: Gitea `ROOT_URL = http://gitea.aim.internal/`(재시작), Jenkins 관리 → System → Jenkins URL `http://jenkins.aim.internal/`, SonarQube Server base URL
+- [x] Gitea `ROOT_URL`·`SSH_DOMAIN` (아래 "Gitea 주소 설정", V20)
+- [x] Nginx gitea 블록에 WebSocket 헤더 추가 (실시간 알림 `/-/ws`)
+- [ ] Jenkins 관리 → System → Jenkins URL `http://jenkins.aim.internal/` (Jenkins 담당자)
+- [ ] SonarQube 관리 → 일반 → Server base URL `http://sonar.aim.internal`
 - [x] Grafana 테스트 연결 (아래 "Grafana 테스트 연결")
 - [ ] Grafana 정식 입구 결정 (k8s 담당자): 테스트 NodePort 유지 / 내부 전용 Envoy Gateway로 이전 / 되돌리기
 - [ ] Argo CD: k8s 담당자 요청으로 보류 ("손대지 말 것")

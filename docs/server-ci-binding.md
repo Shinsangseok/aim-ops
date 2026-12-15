@@ -91,5 +91,5 @@ sudo cp -a /root/jenkins-ci.container.bak-20261215 /etc/containers/systemd/jenki
 - [ ] k8s 노드 5대 containerd에 HTTP 레지스트리 허용: `/etc/containerd/certs.d/10.10.2.12:5000/hosts.toml` (다음 작업자)
 - [ ] Zot 익명 읽기 여부 확인 → 필요하면 imagePullSecret
 - [x] Jenkins `PublishPort` 8080 (12-15 적용, VPN 접속 확인). k8s에서 Jenkins를 불러야 하면 sg-ci `TCP 8080 ← 10.10.3.0/24` 추가
-- [ ] Gitea `ROOT_URL`·`SSH_DOMAIN`을 `gitea.aim.internal`로 (클론 주소 표시)
+- [x] Gitea `ROOT_URL`·`SSH_DOMAIN`을 `gitea.aim.internal`로 (12-15, `docs/internal-proxy.md`)
 - [x] VPN 사용자 Zot 접근: 내부 SG `임의 ← sg-vpn`으로 해결 (V16)

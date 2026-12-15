@@ -25,10 +25,25 @@ VPN을 켠 상태에서 브라우저로 접속한다.
 
 | 도구 | 주소 |
 |---|---|
-| Gitea (웹) | http://gitea.aim.internal:3000 |
-| Gitea (git clone, SSH) | `ssh://git@gitea.aim.internal:2222/<조직>/<저장소>.git` |
-| Jenkins | `jenkins.aim.internal` (포트 확인 후 채움) |
-| Zot, SonarQube | (설치 위치 확정 후 채움) |
+| Gitea (웹) | http://gitea.aim.internal |
+| Gitea (git clone, HTTP, 포트 없음) | `http://gitea.aim.internal/<조직>/<저장소>.git` |
+| Gitea (git clone, SSH) | `ssh://git@gitea.aim.internal:2222/<조직>/<저장소>.git` (SSH는 2222 유지) |
+| Jenkins | http://jenkins.aim.internal |
+| SonarQube | http://sonar.aim.internal |
+| Zot (이미지 받기) | `zot.aim.internal` (예: `zot.aim.internal/aim/backend:<태그>`). **push는 `zot.aim.internal:5000`** |
+| Grafana | http://grafana.aim.internal (테스트 구성) |
+
+예전 포트 주소(`:3000`, `:8080` 등)도 계속 된다. 이미 내려받은 저장소의 원격 주소가 `localhost:13000` 같은 터널 주소면 한 번 바꾼다:
+```bash
+git remote set-url origin http://gitea.aim.internal/<조직>/<저장소>.git
+```
+
+SSH 복제를 포트 없이 쓰고 싶으면 각자 PC `~/.ssh/config`(Windows: `C:\Users\<사용자>\.ssh\config`)에 추가한다. Gitea 화면에는 계속 `:2222`로 표시된다.
+```
+Host gitea.aim.internal
+    Port 2222
+    User git
+```
 
 `*.aim.internal` 이름은 VPN을 켰을 때만 조회된다 (내부 DNS `10.10.2.16`).
 이름이 안 되면 같은 자리에 IP(`10.10.2.12`)를 넣어 본다.
