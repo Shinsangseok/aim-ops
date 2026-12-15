@@ -29,6 +29,15 @@
 - Jenkins 8080 공개도 적용: Quadlet에 `Network=podman`, `PublishPort` 127.0.0.1·10.10.2.12 추가, 백업 `/root/jenkins-ci.container.bak-20261215` (V17)
 - 남은 일: `jenkins.aim.internal` DNS 추가, 필요 시 sg-ci `TCP 8080 ← 10.10.3.0/24`
 
+## 포트 없는 내부 주소 (2026-12-15 결정, 1단계 적용)
+- 강사님 요청: `http://gitea.aim.internal`처럼 포트 없이 접속. Grafana·Argo CD·SonarQube도 포함
+- 결정: server-ci에 이미 있는 Nginx(:80)를 리버스 프록시로 사용, 6개 이름 모두 `10.10.2.12`. 근거·비교 `docs/internal-proxy.md`
+- [x] 기존 Nginx 설정 확인(팀원 `zot.conf`: Zot 읽기 전용 pull), 팀원 동의 → `zot.aim.internal` 이름만 추가
+- [x] `aim-internal.conf` 적용: gitea·jenkins·sonar (V18). 사본 `nginx/`
+- [ ] DNS `sonar` 추가 (다음 날 아침), `grafana`·`argocd`는 2단계
+- [ ] 도구별 주소 설정 (Gitea ROOT_URL, Jenkins URL, SonarQube base URL)
+- [ ] k8s Grafana·Argo CD 노출 방식 확인 → server 블록 추가, Grafana root_url, Argo insecure
+
 ## Infra DNS 결정 (2026-12-15)
 - dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정
 - dns-labs에서 옮기지 않은 기능: `*.apps` 와일드카드(Ingress), 역방향 PTR, Prometheus 메트릭, 질의 로그 → 아래 "남은 작업"

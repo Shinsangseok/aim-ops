@@ -1,6 +1,6 @@
 # 포트 없는 내부 주소 (리버스 프록시) 결정
 
-> 2026-12-15 결정, 적용 예정. 강사님 요청: 도구 주소에서 포트 번호를 없앤다 (`http://gitea.aim.internal`처럼).
+> 2026-12-15 결정. **1단계 적용 완료(17:50): Gitea·Jenkins·Zot·SonarQube.** Grafana·Argo CD는 다음 단계. 강사님 요청: 도구 주소에서 포트 번호를 없앤다 (`http://gitea.aim.internal`처럼).
 
 ## 목표
 
@@ -28,6 +28,60 @@ server-ci Nginx :80  (server_name으로 분기)
   grafana  → k8s
   argocd   → k8s
 ```
+
+## 적용 현황 (1단계, 2026-12-15)
+
+| 이름 | 처리 파일 | 동작 | 확인 |
+|---|---|---|---|
+| `gitea.aim.internal` | `aim-internal.conf` | → `127.0.0.1:3000` | server-ci `200`, PC(VPN) `200` |
+| `jenkins.aim.internal` | `aim-internal.conf` | → `127.0.0.1:8080` | `403`(로그인 화면, 정상) |
+| `sonar.aim.internal` | `aim-internal.conf` | → `127.0.0.1:9000` | server-ci `200`. **DNS 미등록** (다음 단계) |
+| `zot.aim.internal` | `zot.conf` (팀원) | → `127.0.0.1:5000`, **읽기 전용·익명 pull** | 이름·IP 모두 이미지 목록, PC(VPN) 목록 |
+| `10.10.2.12` (IP, 그 외 모든 이름) | `zot.conf` (기본 서버) | Zot 읽기 전용 | 기존 동작 유지 |
+
+설정 사본: 저장소 `nginx/aim-internal.conf`, `nginx/zot.conf`. 서버 위치: `/etc/nginx/conf.d/`. 백업: `/root/nginx.bak-20261215` (zot.conf 변경 직후에 만들어 zot.conf는 이름이 추가된 상태).
+
+### 기존 zot.conf (팀원 작성, 12-15 09:36)
+- `listen 10.10.2.12:80`, GET만 허용(`limit_except GET`), `Authorization`·`Cookie` 헤더 제거 → **로그인 없는 읽기 전용 pull 입구**. push는 `:5000`(인증)
+- 팀원이 "임시로 만든 것, 수정해도 된다"고 동의 → 기존 설계는 유지하고 `server_name`에 `zot.aim.internal`만 추가 (안 A). 완전히 새로 짜는 안은 k8s pull 경로를 깰 위험이 있어 제외
+- **주의:** zot.conf가 `10.10.2.12:80`으로 듣기 때문에 다른 server 블록도 `listen 10.10.2.12:80;`으로 써야 한다. `listen 80;`으로 쓰면 그 IP로 온 요청은 이름과 상관없이 zot.conf로 간다
+- 따라서 **포트 없는 `zot.aim.internal`은 pull 전용.** 이미지 push는 `zot.aim.internal:5000`
+
+### 적용 명령 (server-ci)
+```bash
+sudo cp -a /etc/nginx /root/nginx.bak-20261215
+sudo sed -i 's/^    server_name 10.10.2.12;/    server_name 10.10.2.12 zot.aim.internal;/' /etc/nginx/conf.d/zot.conf
+sudo tee /etc/nginx/conf.d/aim-internal.conf > /dev/null <<'EOF'   # 내용은 nginx/aim-internal.conf
+...
+EOF
+sudo nginx -t && sudo systemctl reload nginx
+```
+SELinux는 server-ci에서 꺼져 있다(`getsebool`: disabled) → `httpd_can_network_connect` 설정 불필요. nginx는 `enabled`(부팅 시 자동 시작).
+
+### 확인
+```bash
+# server-ci
+for h in gitea jenkins sonar; do echo "$h $(curl -s -o /dev/null -w '%{http_code}' -H "Host: $h.aim.internal" http://10.10.2.12/)"; done
+curl -s -H 'Host: zot.aim.internal' http://10.10.2.12/v2/_catalog
+curl -s http://10.10.2.12/v2/_catalog
+# PC (VPN)
+curl.exe -s -o NUL -w "%{http_code}`n" http://gitea.aim.internal
+curl.exe -s http://zot.aim.internal/v2/_catalog
+```
+
+### 되돌리기
+```bash
+sudo rm -f /etc/nginx/conf.d/aim-internal.conf
+sudo sed -i 's/ zot.aim.internal;/;/' /etc/nginx/conf.d/zot.conf
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+### 다음 단계
+- [ ] DNS `sonar` 추가 (`group_vars/dns.yml`)
+- [ ] 도구 주소 설정: Gitea `ROOT_URL = http://gitea.aim.internal/`(재시작), Jenkins 관리 → System → Jenkins URL `http://jenkins.aim.internal/`, SonarQube Server base URL
+- [ ] Grafana·Argo CD: k8s 노출 방식 확인 → `aim-internal.conf`에 server 블록 추가, DNS `grafana`·`argocd`, Grafana `root_url`, Argo CD `server.insecure`
+- [ ] k8s에서 이름(80번)으로 쓰려면 sg-ci `TCP 80 ← 10.10.3.0/24`
+- [ ] nginx 설정을 Ansible로 관리 (지금은 저장소 `nginx/`에 사본만)
 
 ## 근거
 
@@ -70,7 +124,7 @@ server-ci Nginx :80  (server_name으로 분기)
 
 ## 적용 시 주의 (작업 메모)
 
-- SELinux: Nginx가 다른 포트로 넘기려면 `httpd_can_network_connect`가 켜져 있어야 한다 (`getsebool`로 확인, 필요 시 `setsebool -P httpd_can_network_connect 1`).
+- SELinux: 켜져 있는 서버라면 `httpd_can_network_connect`가 필요하다. server-ci는 SELinux가 꺼져 있어 해당 없음.
 - Zot: 이미지 업로드가 크므로 `client_max_body_size 0;`, `proxy_request_buffering off;`.
 - Jenkins·Grafana·Argo: WebSocket 헤더(`Upgrade`, `Connection`) 전달.
 - 도구별 주소 설정: Gitea `ROOT_URL = http://gitea.aim.internal/` (재시작), Jenkins URL, Grafana `root_url`, Argo CD는 HTTP로 받으려면 `server.insecure: true`.
