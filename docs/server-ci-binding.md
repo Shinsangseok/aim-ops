@@ -1,4 +1,4 @@
-# server-ci 포트 바인딩 변경 (Gitea, Zot)
+# server-ci 포트 바인딩 변경 (Gitea, Zot, Jenkins)
 
 > 2026-12-15 적용. k8s·VPN에서 Gitea와 Zot에 접속할 수 있게 `10.10.2.12` 바인딩을 **추가**했다. `127.0.0.1`은 server-ci 안에서 쓰는 것이 깨지지 않도록 그대로 두었다.
 
@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | Gitea | `gitea_server_1` (`gitea:28.4.0-rootless`) | `127.0.0.1` + `10.10.2.12` : `3000`(웹), `2222`(SSH) | `/root/gitea/data`, `/root/gitea/config` | `ci-gitea_server_1.service` (`podman start gitea_server_1`) |
 | Zot | `zot` | `127.0.0.1` + `10.10.2.12` : `5000` | `/root/zot/data`, `/root/zot/config` | `ci-zot.service` (`podman start zot`) |
-| Jenkins | `jenkins-ci` (Quadlet) | 외부 포트 없음 | 볼륨 `jenkins_ci_home_v2` | 팀원 이전 작업 중이라 **변경하지 않음** |
+| Jenkins | `jenkins-ci` (Quadlet `/etc/containers/systemd/jenkins-ci.container`) | `127.0.0.1` + `10.10.2.12` : `8080` (12-15 오후 추가) | 볼륨 `jenkins_ci_home_v2` | Quadlet (`Restart=always`) |
 
 ## 알아야 할 것
 - server-ci의 컨테이너 도구는 **Docker가 아니라 Podman(root)** 이다. `sudo podman ...`
@@ -56,12 +56,40 @@ sudo kubectl --kubeconfig /etc/kubernetes/admin.conf run gitea-check --rm -i --r
 Test-NetConnection gitea.aim.internal -Port 3000
 ```
 
+## Jenkins 포트 공개 (2026-12-15 16:5x, 팀 요청)
+Quadlet은 설정 파일을 고치고 `daemon-reload` → `restart`하면 컨테이너가 새 설정으로 다시 만들어진다 (데이터는 볼륨에 유지).
+`jenkins-migration-net`, `jenkins-test-net` 둘 다 `internal=true`라서 Zot과 같은 이유로 기본 `podman` 네트워크를 추가해야 포트가 동작한다.
+
+```bash
+# server-ci
+sudo cp -a /etc/containers/systemd/jenkins-ci.container /root/jenkins-ci.container.bak-20261215
+sudo sed -i '/^Network=jenkins-test-net$/a Network=podman\nPublishPort=127.0.0.1:8080:8080\nPublishPort=10.10.2.12:8080:8080' /etc/containers/systemd/jenkins-ci.container
+sudo grep -nE '^(Network|PublishPort)=' /etc/containers/systemd/jenkins-ci.container
+sudo systemctl daemon-reload && sudo systemctl restart jenkins-ci
+```
+
+추가한 줄 (기존 `Network=` 2줄은 그대로):
+```ini
+Network=podman
+PublishPort=127.0.0.1:8080:8080
+PublishPort=10.10.2.12:8080:8080
+```
+
+확인: Ports `127.0.0.1:8080->8080/tcp, 10.10.2.12:8080->8080/tcp`, `curl http://10.10.2.12:8080/login` `200`(기동 직후 잠시 `503`), Jenkins → `zot:5000/v2/` `200`, `jenkins-buildah-agent` `active`, PC(VPN) `Test-NetConnection 10.10.2.12 -Port 8080` `True` (V17)
+
+되돌리기:
+```bash
+sudo cp -a /root/jenkins-ci.container.bak-20261215 /etc/containers/systemd/jenkins-ci.container && sudo systemctl daemon-reload && sudo systemctl restart jenkins-ci
+```
+
+백업은 `/etc/containers/systemd` 밖(`/root`)에 둔다. 같은 폴더의 파일은 Quadlet 설정으로 읽힐 수 있다.
+
 ## 되돌리기
 바인딩을 `127.0.0.1`만 남기려면 위 `podman run`에서 `10.10.2.12` 쪽 `-p`를 빼고 같은 방법으로 다시 만든다. 데이터는 호스트 폴더에 있으므로 유지된다.
 
 ## 남은 일
 - [ ] k8s 노드 5대 containerd에 HTTP 레지스트리 허용: `/etc/containerd/certs.d/10.10.2.12:5000/hosts.toml` (다음 작업자)
 - [ ] Zot 익명 읽기 여부 확인 → 필요하면 imagePullSecret
-- [ ] Jenkins `PublishPort=10.10.2.12:8080:8080` 여부 (팀원 결정, sg-ci 8080 규칙 함께)
+- [x] Jenkins `PublishPort` 8080 (12-15 적용, VPN 접속 확인). k8s에서 Jenkins를 불러야 하면 sg-ci `TCP 8080 ← 10.10.3.0/24` 추가
 - [ ] Gitea `ROOT_URL`·`SSH_DOMAIN`을 `gitea.aim.internal`로 (클론 주소 표시)
-- [ ] VPN 사용자가 Zot을 쓸 경우 sg-ci `TCP 5000 ← sg-vpn`
+- [x] VPN 사용자 Zot 접근: 내부 SG `임의 ← sg-vpn`으로 해결 (V16)

@@ -1,0 +1,90 @@
+# 포트 없는 내부 주소 (리버스 프록시) 결정
+
+> 2026-12-15 결정, 적용 예정. 강사님 요청: 도구 주소에서 포트 번호를 없앤다 (`http://gitea.aim.internal`처럼).
+
+## 목표
+
+| 도구 | 지금 | 변경 후 (VPN·내부) | 실제 위치 |
+|---|---|---|---|
+| Gitea | `gitea.aim.internal:3000` (팀원 터널 `localhost:13000`) | `http://gitea.aim.internal` | server-ci `127.0.0.1:3000` |
+| Jenkins | `jenkins.aim.internal:8080` (터널 `localhost:18080`) | `http://jenkins.aim.internal` | server-ci `127.0.0.1:8080` |
+| Zot | `zot.aim.internal:5000` (터널 `localhost:15000`) | `http://zot.aim.internal` | server-ci `127.0.0.1:5000` |
+| SonarQube | 터널 `localhost:9000` | `http://sonar.aim.internal` | server-ci `127.0.0.1:9000` (`sonarqube` 컨테이너) |
+| Grafana | 터널 `localhost:13001` | `http://grafana.aim.internal` | k8s (노출 방식 확인 필요) |
+| Argo CD | - | `http://argocd.aim.internal` | k8s (노출 방식 확인 필요) |
+
+브라우저는 포트를 생략하면 80번으로 접속한다. 80번에서 받아 **주소 이름(Host 헤더)을 보고 각 도구로 넘겨주는** 리버스 프록시를 하나 둔다.
+
+## 결정: server-ci의 Nginx를 내부 도구 입구로 사용
+
+```
+DNS: gitea / jenkins / zot / sonar / grafana / argocd .aim.internal → 10.10.2.12
+
+server-ci Nginx :80  (server_name으로 분기)
+  gitea    → 127.0.0.1:3000
+  jenkins  → 127.0.0.1:8080
+  zot      → 127.0.0.1:5000
+  sonar    → 127.0.0.1:9000
+  grafana  → k8s
+  argocd   → k8s
+```
+
+## 근거
+
+1. **이미 있다.** 12-15 확인 결과 server-ci에 호스트 Nginx가 `0.0.0.0:80`으로 실행 중이다 (팀원 설치). 새 소프트웨어를 들이지 않고, 80번 포트 충돌도 없다. 설정 파일 1개(`/etc/nginx/conf.d/aim-internal.conf`) 추가로 끝난다.
+2. **도구 6개 중 4개가 같은 서버다.** Gitea·Jenkins·Zot·SonarQube가 모두 server-ci에 있어 프록시가 `127.0.0.1`로 바로 넘긴다. 네트워크 홉이 늘지 않고, 도구 포트를 밖으로 더 열 필요가 없다 (SonarQube는 `127.0.0.1:9000` 그대로 둬도 된다).
+3. **인터넷에 노출되지 않는다.** server-ci는 공인 IP가 없고 sg-ci가 VPN(`sg-vpn`)·k8s 대역만 허용한다. 외부용 입구(server-lb)에 붙이면 Jenkins·Gitea 관리 화면이 인터넷에서 닿을 위험이 생긴다.
+4. **k8s 장애와 분리된다.** k8s Ingress에 맡기면 클러스터가 고장 났을 때 그걸 고치는 데 필요한 Gitea·Jenkins까지 접속이 안 된다. CI 도구 접속은 클러스터 상태와 무관해야 한다.
+5. **비용·복잡도가 가장 낮다.** 관리형 로드밸런서는 여러 서버에 나눠 보낼 때 이점이 있는데, 도구가 서버 1대에 있어 나눌 대상이 없다. 비용과 설정(리스너·멤버·헬스 체크·L7 정책)만 늘어난다.
+6. **표준 기능이다.** 이름별 분기(`server_name`)는 Nginx의 기본 기능이고, server-lb도 Nginx라 팀이 이미 익숙하다.
+7. **나중에 바꾸기 쉽다.** 내부 HTTPS(인증서)를 붙일 때 Nginx 한 곳만 고치면 된다. Grafana·Argo를 k8s Gateway로 옮기고 싶으면 DNS 두 줄만 바꾸면 된다.
+
+## 검토한 다른 방법
+
+| 방법 | 장점 | 단점 | 판단 |
+|---|---|---|---|
+| **server-ci Nginx** | 이미 설치, 4개 도구와 같은 서버, 비용 없음, 외부 비공개 | Grafana·Argo는 k8s로 한 번 더 넘김, server-ci가 단일 입구 | **채택** |
+| server-lb (외부용 Nginx VM) | 80·443 이미 열림 | 인터넷 공개 입구. 내부 관리 화면 노출 위험, 서비스 트래픽과 섞임 | 제외 |
+| NHN Cloud 로드밸런서 (내부용, 사설 IP) | 외부 노출 없음, 관리형 | 분산·장애 대응할 서버가 1대뿐이라 이점이 없음, 시간당 비용, `127.0.0.1`에만 열린 도구(SonarQube 등)를 `10.10.2.12`로 다시 열어야 함, 설정이 콘솔에만 있음 | 제외 (아래 "내부 로드밸런서와 비교") |
+| k8s Ingress / Envoy Gateway | k8s 앱(Grafana·Argo)에는 자연스러움 | 클러스터 밖 도구 연결이 어색함, k8s 장애 시 CI 도구도 접속 불가 | k8s 앱에만 고려 |
+| Caddy·Traefik 새로 설치 | 설정이 짧음 | Nginx가 이미 80 사용, 둘 중 하나를 빼야 함 | 이점 없음 |
+
+## 내부 로드밸런서와 비교
+내부(사설) 로드밸런서도 외부 노출이 없어서 가능한 선택이다. 그래도 Nginx를 고른 이유:
+
+1. **로드밸런서의 핵심 가치는 여러 서버에 나누고, 죽은 서버를 빼는 것**인데, 도구가 server-ci 1대에 있어 나눌 대상이 없다. server-ci가 꺼지면 LB가 있어도 접속이 안 되므로 가용성이 늘지 않고 경유 단계만 하나 늘어난다.
+2. **LB는 다른 서버에서 접속하므로 도구 포트를 밖으로 열어야 한다.** SonarQube는 지금 `127.0.0.1:9000`에만 열려 있어 컨테이너를 다시 만들어야 한다. Nginx는 같은 서버라 `127.0.0.1`로 바로 넘긴다.
+3. **비용이 든다.** 관리형 LB는 시간당 과금이다. Nginx는 이미 설치되어 있어 추가 비용이 없다.
+4. **설정을 코드로 남기기 쉽다.** Nginx 설정은 파일이라 저장소에 기록하고 Ansible로 다시 적용할 수 있다. LB 설정(리스너·풀·L7 정책)은 콘솔 화면에만 남는다.
+5. **도구별 세부 설정이 필요하다.** Zot 대용량 업로드(본문 크기 제한 해제, 버퍼링 끄기), Jenkins·Grafana WebSocket, 긴 시간 초과 같은 설정을 Nginx는 도구별로 정확히 줄 수 있다. 관리형 LB에서는 이런 옵션이 제한될 수 있다.
+6. **문제를 찾기 쉽다.** Nginx는 server-ci에서 접속 로그·에러 로그를 바로 볼 수 있다.
+
+**LB로 바꿀 시점:** 도구를 여러 서버로 나누거나(예: Jenkins 2대), 같은 도구를 이중화하거나, 관리형 인증서가 필요해질 때. 그때도 DNS만 LB IP로 바꾸면 되므로 지금 Nginx를 쓰는 것이 나중 선택을 막지 않는다.
+
+## 감수하는 점
+
+- **server-ci가 단일 입구다.** server-ci가 꺼지면 6개 이름 모두 접속이 안 된다. 다만 4개 도구가 어차피 server-ci에 있어 실질 차이는 Grafana·Argo뿐이다 (이 둘은 k8s 쪽 경로로 우회 가능).
+- **Nginx를 팀원과 함께 쓴다.** 기존 설정은 건드리지 않고 `aim-internal.conf` 파일만 추가한다. 바꾸기 전에 설치한 팀원과 확인한다.
+- **Git SSH(2222)는 포트를 없앨 수 없다.** HTTP 프록시 대상이 아니다. 포트 없는 클론은 HTTP 주소(`http://gitea.aim.internal/<조직>/<저장소>.git`)를 쓴다.
+- 기존 포트(3000, 8080, 5000)는 그대로 둔다. k8s containerd의 `10.10.2.12:5000` 설정 등 지금 쓰는 것이 깨지지 않게 하기 위해서다.
+
+## 적용 시 주의 (작업 메모)
+
+- SELinux: Nginx가 다른 포트로 넘기려면 `httpd_can_network_connect`가 켜져 있어야 한다 (`getsebool`로 확인, 필요 시 `setsebool -P httpd_can_network_connect 1`).
+- Zot: 이미지 업로드가 크므로 `client_max_body_size 0;`, `proxy_request_buffering off;`.
+- Jenkins·Grafana·Argo: WebSocket 헤더(`Upgrade`, `Connection`) 전달.
+- 도구별 주소 설정: Gitea `ROOT_URL = http://gitea.aim.internal/` (재시작), Jenkins URL, Grafana `root_url`, Argo CD는 HTTP로 받으려면 `server.insecure: true`.
+- DNS: `group_vars/dns.yml`에 `sonar`, `grafana`, `argocd` → `10.10.2.12` 추가.
+- 보안 그룹: VPN은 `임의 ← sg-vpn`으로 이미 허용. k8s에서 이름(80번)으로 쓰려면 sg-ci에 `TCP 80 ← 10.10.3.0/24` 추가.
+
+## 공수 (추정)
+
+| 작업 | 시간 |
+|---|---|
+| 현황 확인 (기존 Nginx 설정, k8s의 Grafana·Argo 노출 방식) | 15~20분 |
+| Nginx 설정 (server-ci 도구 4개) | 30~40분 |
+| DNS 3개 추가 | 10분 |
+| Grafana·Argo CD 연결 | 40~60분 |
+| 도구별 주소 설정 (Gitea·Jenkins·Grafana) | 15~20분 |
+| VPN에서 6개 확인, 문서 | 30분 |
+| **합계** | **약 2.5~3시간** (server-ci 4개만: 1~1.5시간) |

@@ -21,6 +21,14 @@
 - [x] V6 (피어 삭제 → 즉시 차단), V7 (미등록 키 차단): 테스트 피어 vtest로 발급·사용·삭제 리허설 완료
 - [x] CoreDNS `aim.internal` → BIND 조건부 전달 적용, 팀 공유 (V14, `docs/k8s-coredns.md`)
 
+## VPN 내부 전체 접근 (2026-12-15, 완료)
+- 팀 요청: VPN 사용자가 server-ci뿐 아니라 k8s 등 내부 서브넷 전체에 접근
+- 원인은 `/32`가 아니라 보안 그룹. 클라이언트 `AllowedIPs`는 원래 `10.10.0.0/16` 전체
+- 내부 SG 8개에 `임의 ← sg-vpn` 추가 (`docs/security-groups.md`). 클라이언트 `.conf` 재배포 없음
+- 확인: Gitea·Zot·k8s API·NFS·worker·LB, Bastion 없이 k8s-control kubectl (V16)
+- Jenkins 8080 공개도 적용: Quadlet에 `Network=podman`, `PublishPort` 127.0.0.1·10.10.2.12 추가, 백업 `/root/jenkins-ci.container.bak-20261215` (V17)
+- 남은 일: `jenkins.aim.internal` DNS 추가, 필요 시 sg-ci `TCP 8080 ← 10.10.3.0/24`
+
 ## Infra DNS 결정 (2026-12-15)
 - dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정
 - dns-labs에서 옮기지 않은 기능: `*.apps` 와일드카드(Ingress), 역방향 PTR, Prometheus 메트릭, 질의 로그 → 아래 "남은 작업"
@@ -30,7 +38,7 @@
 - Gitea(3000·2222), Zot(5000)에 `10.10.2.12` 바인딩 추가 (`127.0.0.1` 유지). 컨테이너만 같은 설정으로 재생성, 데이터·자동 시작 그대로
 - Zot은 `jenkins-migration-net`(internal)에 더해 기본 `podman` 네트워크 연결 (internal만이면 포트 포워딩 없음)
 - 확인: k8s 노드·Pod → Gitea `200`, k8s → Zot 목록, VPN → Gitea (V4, V15). 상세 `docs/server-ci-binding.md`
-- 남은 일: 노드 containerd HTTP 레지스트리 설정(다음 작업자), Jenkins 포트(팀원 결정), Gitea `ROOT_URL`·`SSH_DOMAIN`
+- 남은 일: 노드 containerd HTTP 레지스트리 설정(다음 작업자), Gitea `ROOT_URL`·`SSH_DOMAIN` (Jenkins 포트는 12-15 완료)
 
 ## server-ci 조사 결과 (2026-12-14)
 | 도구 | 상태 | 문제 |
@@ -42,14 +50,14 @@
 
 ## 팀 확인 필요
 - [x] Gitea 바인딩 변경 (12-15 완료)
-- [ ] Jenkins 웹 포트 공개 여부, 실제 사용하는 컨테이너
+- [x] Jenkins 웹 포트 공개 (12-15, 실제 사용 컨테이너 `jenkins-ci`)
 - [ ] Zot, SonarQube 설치 위치 (server-ci / k8s)
 - [ ] 컨테이너 자동 시작 (`--restart=always` + `systemctl enable podman-restart`)
 - [ ] Object Storage 정체 (자체 설치 MinIO / NHN 관리형)
 - [ ] VDI 위치 (VPC 안이면 sg-ci·DNS 설정 필요)
 
 ## 남은 작업
-- [ ] 도구 준비 후 sg-ci에 `원격: sg-vpn` → 도구 포트 허용 → V4 완료
+- [x] 도구 준비 후 sg-ci에 `원격: sg-vpn` → 도구 포트 허용 → V4 완료 (12-15, 이후 내부 SG 8개 `임의 ← sg-vpn`으로 확대)
 - [x] Ansible 플레이북 작성·테스트 (`ansible/`, 테스트 환경에서 기존 키 유지·멱등·추가/삭제 확인)
 - [x] server-vpn에서 Ansible 실제 적용 (기존 키 유지, 재실행 `changed=0`, V10)
 - [x] server-dns VM 생성 (App-private, sg-dns: 53 ← sg-vpn·10.10.3.0/24·10.10.2.0/24, 22 ← sg-bastion)
@@ -59,14 +67,15 @@
 - [x] 키 백업: `/etc/wireguard` gpg 암호화 파일을 관리자 PC에 보관 (`wg-backup-20261215.tgz.gpg`, 암호로 열리는지 확인, 서버 사본 삭제). 절차 README "키 백업"
 - [ ] 피어 추가·삭제 후마다 키 백업 다시 만들기
 - [x] 팀원 4명 VPN 발급 (12-15): minseok `.3`, jiin `.4`, jeonghoon `.5`, sungil `.6`. 설정 파일 1:1 전달, 키 백업 갱신(`wg-backup-20261215b`, 피어 5명)
-- [ ] 팀원별 접속 확인 (`sudo wg show`에서 피어 5개 모두 latest handshake)
+- [x] 팀원별 접속 확인: 팀원 전원 VPN 설치·Gitea 접속 완료 (12-15)
 - [x] server-vpn 정리: 예전 폴더 `~/aim-vpn`·설정 복사본 `~/sangseok.conf` 삭제, `~/aim-vpn-ansible` 최신으로 pull (12-15)
 - [ ] dns-01, k8s-01 정리 + dns-labs README에 "Infra DNS는 BIND9로 이전" 기록
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
 - [ ] 저장소 private 전환 (오늘 작업 후) + server-vpn·server-dns에 읽기 전용 Deploy key
 - [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http)
-- [ ] 팀원 피어 발급 및 1:1 전달
+- [x] 팀원 피어 발급 및 1:1 전달 (12-15)
+- [ ] VPN 클라이언트끼리 통신 차단(nftables), 필요 시 사용자별 접근 제한
 - [ ] 다이어그램 정리: 검은 박스 예시 IP, `*.example.com` 라벨, 외부 개발자 경로(VPN 경유), Bastion 추가
 
 ## 운영 메모
