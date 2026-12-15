@@ -29,7 +29,9 @@
 ## Gitea 바인딩 방침 (2026-12-15)
 - 팀원 작업 중이라 당분간 `127.0.0.1` 유지. 팀 도식에 nginx가 없으므로 nginx는 쓰지 않는다
 - `127.0.0.1`이면 VPN뿐 아니라 k8s(sg-ci에 이미 `10.10.3.0/24 → 3000/2222` 허용)에서도 접속 불가 → 작업 끝난 뒤 `10.10.2.12:3000`, `10.10.2.12:2222`로 변경 요청
-- 변경 후: sg-ci에 `sg-vpn → TCP 3000, 2222` 추가 → `http://gitea.aim.internal:3000` 접속 → V4 완료
+- sg-ci에 `TCP 3000, 2222 ← sg-vpn` 미리 추가 완료 (12-15). 팀원이 바인딩을 `10.10.2.12`로 변경 중
+- 변경 후: k8s-control 포트 확인, PC `Test-NetConnection gitea.aim.internal -Port 3000`, `http://gitea.aim.internal:3000` 접속 → V4 완료
+- 같이 요청: compose `restart: unless-stopped`(18시 정지 후 자동 시작), `ROOT_URL`·`SSH_DOMAIN`을 `gitea.aim.internal`로 (클론 주소)
 
 ## server-ci 조사 결과 (2026-12-14)
 | 도구 | 상태 | 문제 |

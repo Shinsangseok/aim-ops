@@ -7,7 +7,7 @@
 | V1 | 서버 기동 | `sudo systemctl is-active wg-quick@wg0` | `active` | ✅ `active` | 2026-12-14 |
 | V2 | 포트 대기 | `sudo ss -ulnp \| grep 51820` | UDP 51820 LISTEN | ✅ `0.0.0.0:51820`, `[::]:51820` | 2026-12-14 |
 | V3 | 클라이언트 연결 | `sudo wg show` / 클라이언트 앱 | `latest handshake` 표시 | ✅ 핸드셰이크 12초 전, 송수신 확인 (Windows 클라이언트) | 2026-12-14 |
-| V4 | 내부 접근 | (PC) `ping <도구 VM 사설 IP>` | 응답 | ⏳ 경로 확인: (PC, VPN) `ping 10.10.2.12` 응답, TTL 63(server-vpn 1홉 경유). sg-ci에 `ALL ICMP ← sg-vpn` 추가. Gitea가 `127.0.0.1`에만 바인딩되어 도구 포트는 바인딩 변경 후 확인 (`sg-vpn → 3000/2222` 추가 예정) | 2026-12-15 |
+| V4 | 내부 접근 | (PC) `ping <도구 VM 사설 IP>` | 응답 | ⏳ 경로 확인: (PC, VPN) `ping 10.10.2.12` 응답, TTL 63(server-vpn 1홉 경유). sg-ci에 `ALL ICMP ← sg-vpn` 추가. Gitea가 `127.0.0.1`에만 바인딩되어 도구 포트는 바인딩 변경 후 확인 (sg-ci `TCP 3000, 2222 ← sg-vpn` 미리 추가 완료) | 2026-12-15 |
 | V5 | Split Tunnel | (PC, VPN) `tracert -d -h 3 8.8.8.8` | 첫 홉이 공유기 (`10.99.0.1` 아님) | ✅ 첫 홉 `192.168.1.1`(공유기). 인터넷 트래픽은 VPN을 타지 않음 | 2026-12-15 |
 | V6 | 피어 삭제 | 테스트 피어 `vtest`(10.99.0.250)를 `-e`로 발급·연결 확인 → 기본 목록으로 재실행해 삭제 → vtest로 재연결 | 핸드셰이크 실패 | ✅ 발급 후 핸드셰이크·`ping 10.10.1.77` 응답. 삭제 실행 시 `clients/vtest.conf`·`peers/vtest` 삭제, 피어 수 1, sangseok 접속 유지. 이후 vtest로 `ping` 시간 초과 | 2026-12-15 |
 | V7 | 키 미등록 접속 차단 | PC에서 새 키로 만든 터널(`v7test`, 10.99.0.251)로 연결 | 응답 없음 | ✅ 핸드셰이크 없음, `ping 10.10.1.77` 시간 초과 (WireGuard는 모르는 키에 응답하지 않음) | 2026-12-15 |
