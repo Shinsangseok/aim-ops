@@ -38,6 +38,21 @@ peers:
 - `ip`는 한 번 정하면 바꾸지 않는다. 이름·IP가 겹치면 실행 전에 멈춘다
 - 반영은 `wg syncconf`(reload)로 하므로 접속 중인 다른 사람은 끊기지 않는다
 - 개발자 설정 파일은 개인 키를 포함한다. 1:1로만 전달한다
+- 설정 파일은 서버에 복사본을 만들지 말고 PC로 바로 받는다 (PC PowerShell, VPN 연결 상태):
+  ```powershell
+  ssh -i <키> rocky@vpn.aim.internal "sudo cat /etc/wireguard/clients/kim.conf" | Out-File -Encoding ascii kim.conf
+  ```
+  전달 후 PC의 파일은 지운다
+- 서버 상태는 `sudo wg show`로 본다 (키를 `(hidden)`으로 가림). `wg0.conf`·`clients/*.conf`를 `cat`한 내용은 캡처·채팅·단체방에 붙이지 않는다
+
+### 테스트 피어 (저장소에 커밋하지 않고 임시로)
+`-e`로 목록 전체를 넘기면 `vpn.yml`의 `peers` 대신 쓰인다. **기존 사람을 빠뜨리면 그 사람이 삭제되므로** 반드시 `--check`로 먼저 확인한다 ("목록에서 빠진 사람" 단계가 모두 skipping이어야 함).
+```bash
+sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml --check -e '{"peers":[{"name":"sangseok","ip":"10.99.0.2"},{"name":"vtest","ip":"10.99.0.250"}]}'
+```
+확인 후 `--check`를 빼고 적용. 테스트가 끝나면 `-e` 없이 실행하면 vtest가 삭제된다 (V6). 삭제 실행은 vtest가 아닌 터널로 접속한 상태에서 한다.
+
+> `--check`도 **키 파일은 실제로 만든다** (`check_mode: false`, 미리보기에서 설정 파일 diff를 보여 주기 위해). 적용하지 않으면 키 파일만 남고, 다음 정상 실행 때 "목록에서 빠진 사람" 단계가 지운다.
 
 ## 주의
 - `/etc/wireguard/wg0.conf`를 손으로 고치지 않는다. 다음 실행 때 플레이북 내용으로 덮어쓴다

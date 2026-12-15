@@ -54,9 +54,18 @@ sudo wg show                                # 접속 상태 (latest handshake)
 - 퇴장자나 키 유출 시 즉시 `wg-del-peer.sh`로 삭제한다.
 
 ## 장애 복구 (단일 장애점 대응)
-1. 새 VM(Rocky 9) 생성 → 이 저장소 clone → `wg-server-setup.sh`
-2. 기존 FIP를 새 VM에 연결 (FIP가 그대로라 클라이언트 설정 변경 불필요)
-3. 서버 키와 피어 설정 백업이 있으면 `/etc/wireguard/`에 복원, 없으면 개발자 피어 재발급
+`wg0.conf`는 저장소의 템플릿 + `vpn.yml` + 서버의 키로 언제든 다시 만들어진다. **다시 만들 수 없는 것은 키**(`/etc/wireguard/server.key`, `peers/`)뿐이며, 키는 어떤 경우에도 Git에 올리지 않는다.
+
+**기본 (키 백업 없음, 현재 방식)**
+1. 새 VM(Rocky 9, Service-public, sg-vpn) 생성
+2. 기존 FIP를 새 VM에 연결 (DuckDNS 수정 불필요)
+3. `ansible/README.md`의 "처음 한 번" → `site.yml` 실행: 목록의 모든 사람에게 **새 키·설정 파일** 생성
+4. 모든 팀원에게 새 `<이름>.conf`를 1:1로 다시 전달 (기존 터널 삭제 후 가져오기)
+5. 검증: V1~V3, V8
+
+**키 백업이 있을 때 (팀원 재배포 불필요)**: 3번 전에 백업한 `server.key`, `server.pub`, `peers/`를 `/etc/wireguard/`에 root 600으로 복원하고 `site.yml` 실행. 플레이북은 키가 있으면 새로 만들지 않는다. (백업 방식은 미정: 인스턴스 이미지 / 키만 암호화 보관)
+
+server-dns는 키가 없으므로 새 VM에서 `dns.yml`만 실행하면 그대로 복구된다. 사설 IP가 바뀌면 `vpn.yml`의 `dns_server`, CoreDNS 전달 주소, 문서의 IP를 함께 고친다.
 
 ## 문제 해결
 | 증상 | 확인 |
