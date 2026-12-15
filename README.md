@@ -63,9 +63,43 @@ sudo wg show                                # 접속 상태 (latest handshake)
 4. 모든 팀원에게 새 `<이름>.conf`를 1:1로 다시 전달 (기존 터널 삭제 후 가져오기)
 5. 검증: V1~V3, V8
 
-**키 백업이 있을 때 (팀원 재배포 불필요)**: 3번 전에 백업한 `server.key`, `server.pub`, `peers/`를 `/etc/wireguard/`에 root 600으로 복원하고 `site.yml` 실행. 플레이북은 키가 있으면 새로 만들지 않는다. (백업 방식은 미정: 인스턴스 이미지 / 키만 암호화 보관)
+**키 백업으로 복구 (팀원 재배포 불필요)**: 위 3번 대신 백업을 `/etc/wireguard/`에 풀고 `site.yml`을 실행한다. 플레이북은 키가 있으면 새로 만들지 않으므로 모든 팀원의 기존 설정이 그대로 동작한다. 절차는 아래 "키 백업".
 
 server-dns는 키가 없으므로 새 VM에서 `dns.yml`만 실행하면 그대로 복구된다. 사설 IP가 바뀌면 `vpn.yml`의 `dns_server`, CoreDNS 전달 주소, 문서의 IP를 함께 고친다.
+
+## 키 백업 (2026-12-15 결정: 암호화 파일을 관리자 PC에 보관)
+`/etc/wireguard` 전체를 gpg 대칭 암호(AES256)로 묶어 **관리자 PC에만** 둔다. 서버에는 남기지 않고, Git에는 절대 올리지 않는다. 암호는 파일과 다른 곳(비밀번호 관리자)에 보관한다.
+
+- 현재 백업: `wg-backup-20261215.tgz.gpg` (피어: sangseok)
+- **피어를 추가·삭제할 때마다 다시 백업한다.** 새 피어의 키는 이전 백업에 없다.
+
+**만들기** (server-vpn)
+```bash
+sudo tar czf /root/wg-backup.tgz -C /etc wireguard
+sudo gpg --symmetric --cipher-algo AES256 --pinentry-mode loopback -o ~/wg-backup-$(date +%Y%m%d).tgz.gpg /root/wg-backup.tgz   # 암호 2회 입력
+sudo shred -u /root/wg-backup.tgz && sudo chown rocky: ~/wg-backup-*.tgz.gpg && chmod 600 ~/wg-backup-*.tgz.gpg
+sudo gpgconf --kill gpg-agent    # 기억된 암호 지우기
+sudo gpg --pinentry-mode loopback -d ~/wg-backup-*.tgz.gpg 2>/dev/null | tar tzf -   # 암호를 넣어 목록이 나오는지 확인
+```
+PC(PowerShell)로 가져온 뒤 서버의 파일은 지운다.
+```powershell
+scp -i "$HOME\Downloads\goodee-mlops.pem" rocky@vpn.aim.internal:wg-backup-<날짜>.tgz.gpg "$HOME\Documents\"
+```
+```bash
+rm -f ~/wg-backup-*.tgz.gpg    # server-vpn에서
+```
+
+**복원** (새 VM, "처음 한 번" 준비 후 `site.yml` 실행 전)
+```powershell
+scp -i "$HOME\Downloads\goodee-mlops.pem" "$HOME\Documents\wg-backup-<날짜>.tgz.gpg" rocky@<새 VM 사설 IP>:
+```
+```bash
+sudo gpg --pinentry-mode loopback -d ~/wg-backup-<날짜>.tgz.gpg | sudo tar xzf - -C /etc
+sudo ls -laR /etc/wireguard      # root 소유, 600/700 확인 (파일 내용은 열지 않는다)
+rm -f ~/wg-backup-<날짜>.tgz.gpg
+sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml   # 키는 그대로, wg0.conf만 다시 생성
+```
+검증: V1~V3, V8. 팀원 PC 설정은 바꾸지 않는다 (기존 FIP를 새 VM에 연결했다면 DuckDNS도 수정 불필요).
 
 ## 문제 해결
 | 증상 | 확인 |
