@@ -26,23 +26,22 @@
 - dns-labs에서 옮기지 않은 기능: `*.apps` 와일드카드(Ingress), 역방향 PTR, Prometheus 메트릭, 질의 로그 → 아래 "남은 작업"
 - 검증용 VM dns-01, k8s-01은 정리 예정 (팀 확인 → 정지 → 다음 날 삭제, FIP·볼륨·`cnc-wp-dns-sg` 함께 정리)
 
-## Gitea 바인딩 방침 (2026-12-15)
-- 팀원 작업 중이라 당분간 `127.0.0.1` 유지. 팀 도식에 nginx가 없으므로 nginx는 쓰지 않는다
-- `127.0.0.1`이면 VPN뿐 아니라 k8s(sg-ci에 이미 `10.10.3.0/24 → 3000/2222` 허용)에서도 접속 불가 → 작업 끝난 뒤 `10.10.2.12:3000`, `10.10.2.12:2222`로 변경 요청
-- sg-ci에 `TCP 3000, 2222 ← sg-vpn` 미리 추가 완료 (12-15). 팀원이 바인딩을 `10.10.2.12`로 변경 중
-- 변경 후: k8s-control 포트 확인, PC `Test-NetConnection gitea.aim.internal -Port 3000`, `http://gitea.aim.internal:3000` 접속 → V4 완료
-- 같이 요청: compose `restart: unless-stopped`(18시 정지 후 자동 시작), `ROOT_URL`·`SSH_DOMAIN`을 `gitea.aim.internal`로 (클론 주소)
+## server-ci 바인딩 변경 (2026-12-15, 완료)
+- Gitea(3000·2222), Zot(5000)에 `10.10.2.12` 바인딩 추가 (`127.0.0.1` 유지). 컨테이너만 같은 설정으로 재생성, 데이터·자동 시작 그대로
+- Zot은 `jenkins-migration-net`(internal)에 더해 기본 `podman` 네트워크 연결 (internal만이면 포트 포워딩 없음)
+- 확인: k8s 노드·Pod → Gitea `200`, k8s → Zot 목록, VPN → Gitea (V4, V15). 상세 `docs/server-ci-binding.md`
+- 남은 일: 노드 containerd HTTP 레지스트리 설정(다음 작업자), Jenkins 포트(팀원 결정), Gitea `ROOT_URL`·`SSH_DOMAIN`
 
 ## server-ci 조사 결과 (2026-12-14)
 | 도구 | 상태 | 문제 |
 |---|---|---|
 | Gitea (`gitea_server_1`) | 컨테이너 있음, 정지 | 포트가 `127.0.0.1:3000`, `127.0.0.1:2222`에만 바인딩 → VPC에서 접근 불가 |
 | Jenkins (`jenkins` 외 테스트 2개) | 컨테이너 있음, 정지 | 8080이 호스트에 공개되지 않음 |
-| Zot, SonarQube | 없음 | 설치 위치 미정 |
+| Zot, SonarQube | (12-14 기준) 없음 | 12-15 확인: Zot은 server-ci에 있음 (`zot`, 5000). SonarQube 미정 |
 | 공통 | 자동 시작 설정 없음 | 매일 18시 VM 정지 → 아침에 컨테이너가 안 뜸 |
 
 ## 팀 확인 필요
-- [ ] Gitea 바인딩 변경 시점 (`127.0.0.1` → `10.10.2.12`, 팀원 작업 끝난 뒤)
+- [x] Gitea 바인딩 변경 (12-15 완료)
 - [ ] Jenkins 웹 포트 공개 여부, 실제 사용하는 컨테이너
 - [ ] Zot, SonarQube 설치 위치 (server-ci / k8s)
 - [ ] 컨테이너 자동 시작 (`--restart=always` + `systemctl enable podman-restart`)

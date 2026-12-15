@@ -25,8 +25,8 @@ VPN을 켠 상태에서 브라우저로 접속한다.
 
 | 도구 | 주소 |
 |---|---|
-| Gitea (웹) | http://gitea.aim.internal:3000 (준비 중: 포트 공개 후 사용 가능) |
-| Gitea (git clone, SSH) | `ssh://git@gitea.aim.internal:2222/<조직>/<저장소>.git` (준비 중) |
+| Gitea (웹) | http://gitea.aim.internal:3000 |
+| Gitea (git clone, SSH) | `ssh://git@gitea.aim.internal:2222/<조직>/<저장소>.git` |
 | Jenkins | `jenkins.aim.internal` (포트 확인 후 채움) |
 | Zot, SonarQube | (설치 위치 확정 후 채움) |
 
