@@ -1,0 +1,14 @@
+; Ansible이 관리하는 파일: group_vars/dns.yml의 dns_records를 고친 뒤 플레이북 실행
+$TTL 300
+@   IN SOA ns1.{{ dns_zone }}. admin.{{ dns_zone }}. (
+        {{ dns_serial }} ; serial (레코드 내용으로 계산: 내용이 같으면 값도 같음)
+        3600       ; refresh
+        600        ; retry
+        604800     ; expire
+        300 )      ; negative TTL
+    IN NS ns1.{{ dns_zone }}.
+
+ns1 IN A {{ dns_listen_ip }}
+{% for r in dns_records %}
+{{ '%-8s' | format(r.name) }} IN A {{ r.ip }}
+{% endfor %}

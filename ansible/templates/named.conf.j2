@@ -1,0 +1,42 @@
+// Ansible이 관리하는 파일: 직접 고치지 말고 group_vars/dns.yml을 고친 뒤 플레이북 실행
+acl "aim_clients" {
+    localhost;
+{% for net in dns_clients %}
+    {{ net }};
+{% endfor %}
+};
+
+options {
+    listen-on port 53 { 127.0.0.1; {{ dns_listen_ip }}; };
+    listen-on-v6 { none; };
+    directory "{{ named_dir }}";
+
+    // 내부 전용: 우리 대역에서만 질의·재귀 허용 (인터넷에 공개하지 않음)
+    allow-query     { aim_clients; };
+    allow-recursion { aim_clients; };
+    allow-transfer  { none; };
+    recursion yes;
+
+    // aim.internal 이외의 이름은 외부 DNS에 대신 물어서 전달
+    forwarders {
+{% for f in dns_forwarders %}
+        {{ f }};
+{% endfor %}
+    };
+    forward first;
+
+    dnssec-validation auto;
+    version "not disclosed";
+{% for line in named_extra_options %}
+    {{ line }}
+{% endfor %}
+};
+
+zone "{{ dns_zone }}" IN {
+    type primary;
+    file "{{ dns_zone }}.zone";
+    allow-update { none; };
+};
+{% for inc in named_includes %}
+include "{{ inc }}";
+{% endfor %}

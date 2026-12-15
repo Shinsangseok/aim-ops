@@ -10,6 +10,16 @@
 - [x] server-ci 도구 상태 조사
 - [x] 팀원용 안내 문서 `docs/onboarding.md`
 
+## 완료 (2026-12-15)
+- [x] V8 재부팅 후 자동 복구 확인
+- [x] VPN → server-ci 경로 확인 (`ping 10.10.2.12`, V4 경로). sg-ci에 `ALL ICMP ← sg-vpn` 추가 (장애 확인용으로 유지)
+- [x] server-dns 사설 IP 확인: `10.10.2.16`
+
+## Gitea 바인딩 방침 (2026-12-15)
+- 팀원 작업 중이라 당분간 `127.0.0.1` 유지. 팀 도식에 nginx가 없으므로 nginx는 쓰지 않는다
+- `127.0.0.1`이면 VPN뿐 아니라 k8s(sg-ci에 이미 `10.10.3.0/24 → 3000/2222` 허용)에서도 접속 불가 → 작업 끝난 뒤 `10.10.2.12:3000`, `10.10.2.12:2222`로 변경 요청
+- 변경 후: sg-ci에 `sg-vpn → TCP 3000, 2222` 추가 → `http://gitea.aim.internal:3000` 접속 → V4 완료
+
 ## server-ci 조사 결과 (2026-12-14)
 | 도구 | 상태 | 문제 |
 |---|---|---|
@@ -19,7 +29,7 @@
 | 공통 | 자동 시작 설정 없음 | 매일 18시 VM 정지 → 아침에 컨테이너가 안 뜸 |
 
 ## 팀 확인 필요
-- [ ] Gitea 바인딩 변경 가능 여부 (`127.0.0.1` → `10.10.2.12`). 불가하면 nginx 리버스 프록시
+- [ ] Gitea 바인딩 변경 시점 (`127.0.0.1` → `10.10.2.12`, 팀원 작업 끝난 뒤)
 - [ ] Jenkins 웹 포트 공개 여부, 실제 사용하는 컨테이너
 - [ ] Zot, SonarQube 설치 위치 (server-ci / k8s)
 - [ ] 컨테이너 자동 시작 (`--restart=always` + `systemctl enable podman-restart`)
@@ -28,11 +38,12 @@
 
 ## 남은 작업
 - [ ] 도구 준비 후 sg-ci에 `원격: sg-vpn` → 도구 포트 허용 → V4 완료
-- [ ] V5 (Split Tunnel), V6 (피어 삭제), V7 (미등록 키 차단), V8 (재부팅 후 자동 복구)
+- [ ] V5 (Split Tunnel), V6 (피어 삭제), V7 (미등록 키 차단)
 - [x] Ansible 플레이북 작성·테스트 (`ansible/`, 테스트 환경에서 기존 키 유지·멱등·추가/삭제 확인)
 - [x] server-vpn에서 Ansible 실제 적용 (기존 키 유지, 재실행 `changed=0`, V10)
-- [ ] server-ci 앞 nginx 리버스 프록시 (팀 동의 후, 도구 바인딩 변경 없이 이름으로 접속)
-- [ ] BIND9 (`*.aim.internal`) 설치 → 저장소 `dns/`, 클라이언트 `DNS_SERVER` 설정
+- [x] server-dns VM 생성 (App-private, sg-dns: 53 ← sg-vpn·10.10.3.0/24·10.10.2.0/24, 22 ← sg-bastion)
+- [x] BIND9 플레이북 작성·테스트 (`ansible/dns.yml`)
+- [ ] server-dns(`10.10.2.16`)에 BIND9 적용 → VPN `dns_server` 설정 → 팀원 설정 파일 재전달
 - [ ] CoreDNS: `aim.internal` → BIND9 조건부 전달
 - [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http)
 - [ ] 팀원 피어 발급 및 1:1 전달
@@ -41,3 +52,6 @@
 ## 운영 메모
 - 학원 규칙: 18시 이후 VM 정지. server-vpn은 `wg-quick@wg0` enabled 상태라 시작만 하면 VPN 자동 복구
 - 관리 접속: VPN 연결 → `ssh rocky@10.10.1.77` (공인 IP가 바뀌어도 SG 수정 불필요)
+- private VM(server-ci `10.10.2.12`, server-dns `10.10.2.16`)은 Bastion 경유. Windows는 `-J` 대신 ProxyCommand:
+  `ssh -i <키> -o ProxyCommand="ssh -i <키> -W %h:%p rocky@<Bastion FIP>" rocky@10.10.2.12`
+  (키는 전체 경로로 지정. 상대 경로면 PowerShell 시작 폴더 `C:\Windows\System32`에서 찾다가 실패)

@@ -1,0 +1,81 @@
+# 내부 DNS: BIND 9 (*.aim.internal) - Rocky 9
+# 실행: sudo ansible-playbook -i ansible/inventory-dns.ini ansible/dns.yml
+# 미리보기: 위 명령 끝에 --check --diff
+- name: Internal DNS (BIND 9)
+  hosts: dns
+  become: true
+  vars:
+    # Rocky 9 기준 경로 (테스트 환경에서는 -e로 바꿔 실행)
+    named_packages: [bind, bind-utils]
+    named_service: named
+    named_conf: /etc/named.conf
+    named_dir: /var/named
+    named_group: named
+    named_includes: [/etc/named.rfc1912.zones, /etc/named.root.key]
+    named_extra_options:
+      - 'pid-file "/run/named/named.pid";'
+      - 'session-keyfile "/run/named/session.key";'
+    named_manage_service: true          # false면 systemd 조작을 건너뜀 (테스트용)
+    dns_listen_ip: "{{ ansible_default_ipv4.address }}"
+    # 레코드 내용으로 serial 계산: 내용이 같으면 매번 같은 값 → 멱등
+    dns_serial: "{{ (dns_records | to_json | hash('md5'))[:7] | int(base=16) }}"
+
+  tasks:
+    - name: 이름 목록 검사 (이름 형식, 중복, IP 입력)
+      ansible.builtin.assert:
+        that:
+          - dns_records | map(attribute='name') | select('match', '^[a-z0-9-]+$') | list | length == dns_records | length
+          - dns_records | map(attribute='name') | unique | list | length == dns_records | length
+          - "'ns1' not in (dns_records | map(attribute='name') | list)"
+          - dns_records | map(attribute='ip') | select('match', '^\\d+\\.\\d+\\.\\d+\\.\\d+$') | list | length == dns_records | length
+        fail_msg: "dns_records 확인: 이름은 소문자·숫자·- 만, 중복 불가, ns1은 예약, ip는 x.x.x.x 형식"
+
+    - name: 패키지 설치
+      ansible.builtin.dnf:
+        name: "{{ named_packages }}"
+        state: present
+      tags: pkg
+
+    - name: named.conf
+      ansible.builtin.template:
+        src: named.conf.j2
+        dest: "{{ named_conf }}"
+        owner: root
+        group: "{{ named_group }}"
+        mode: "0640"
+        validate: named-checkconf %s
+      notify: reload named
+
+    - name: 존 파일 ({{ dns_zone }})
+      ansible.builtin.template:
+        src: zone.j2
+        dest: "{{ named_dir }}/{{ dns_zone }}.zone"
+        owner: root
+        group: "{{ named_group }}"
+        mode: "0640"
+        validate: named-checkzone {{ dns_zone }} %s
+      notify: reload named
+
+    - name: 방화벽(firewalld)이 켜져 있으면 DNS 허용
+      ansible.builtin.shell: |
+        systemctl is-active -q firewalld || exit 0
+        firewall-cmd -q --query-service=dns && exit 0
+        firewall-cmd -q --permanent --add-service=dns && firewall-cmd -q --reload && echo CHANGED
+      register: fw
+      changed_when: "'CHANGED' in fw.stdout"
+      when: named_manage_service | bool
+
+    - name: named 부팅 시 자동 시작 + 실행
+      ansible.builtin.systemd:
+        name: "{{ named_service }}"
+        enabled: true
+        state: started
+      when: named_manage_service | bool
+      tags: service
+
+  handlers:
+    - name: reload named
+      ansible.builtin.systemd:
+        name: "{{ named_service }}"
+        state: reloaded
+      when: named_manage_service | bool

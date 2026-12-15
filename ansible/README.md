@@ -1,4 +1,4 @@
-# Ansible로 VPN 서버 관리
+# Ansible로 VPN·내부 DNS 서버 관리
 
 `scripts/*.sh`와 같은 일을 Ansible 플레이북으로 한다. 차이점:
 - **멱등**: 몇 번을 실행해도 결과가 같다. 바뀐 게 없으면 `changed=0`
@@ -64,3 +64,62 @@ sudo systemctl restart wg-quick@wg0                                  # 서버 �
 | 개발자 추가 → 삭제 | 추가 시 키·설정 생성, 삭제 시 wg0.conf에서 제거 + 파일 삭제 |
 | 이름·IP 중복 | 실행 전 검사에서 중단 |
 | 빈 서버에 새로 설치 | 1회차 설치, 2회차 `changed=0`, 키·설정 파일 권한 600 |
+
+---
+
+# 내부 DNS (BIND 9, `*.aim.internal`)
+
+`dns.yml`은 server-dns에서 실행한다. VPN 플레이북과 **인벤토리가 다르다** (`inventory-dns.ini`).
+
+| 파일 | 역할 |
+|---|---|
+| `dns.yml` | BIND 설치, `named.conf`, 존 파일, 서비스 |
+| `group_vars/dns.yml` | 허용 대역, 외부 전달 DNS, **이름 목록(`dns_records`)** ← 평소에 고치는 파일 |
+| `templates/named.conf.j2`, `templates/zone.j2` | 설정 틀 |
+| `inventory-dns.ini` | 대상 서버 (server-dns 자기 자신) |
+
+## 처음 한 번 (server-dns에서, Bastion 경유 접속)
+```bash
+sudo dnf install -y ansible-core git
+git clone https://github.com/Shinsangseok/aim-vpn.git ~/aim-vpn-ansible
+cd ~/aim-vpn-ansible
+sudo ansible-playbook -i ansible/inventory-dns.ini ansible/dns.yml --check --diff   # 미리보기
+sudo ansible-playbook -i ansible/inventory-dns.ini ansible/dns.yml                  # 적용 (2회 실행 → changed=0)
+```
+
+## 이름 추가·삭제
+`group_vars/dns.yml`의 `dns_records`를 고치고 실행한다. 반영은 reload라 서비스가 끊기지 않는다.
+```yaml
+dns_records:
+  - { name: gitea, ip: "10.10.2.12" }
+  - { name: zot,   ip: "10.10.2.12" }   # 추가
+```
+
+## 동작
+| 질의 | 처리 |
+|---|---|
+| `*.aim.internal` | BIND가 직접 응답 |
+| 그 외 (`naver.com` 등) | `dns_forwarders`(외부 DNS)에 대신 물어서 전달 |
+| 허용 대역(`10.10.0.0/16`) 밖에서 온 질의 | 거부 |
+
+- 설정 파일은 적용 전에 `named-checkconf`, `named-checkzone`으로 검사하고, 오류가 있으면 적용하지 않는다
+- 존 serial은 레코드 내용으로 계산한다 (내용이 같으면 같은 값 → 멱등). 보조 DNS가 없으므로 값이 커지지 않아도 문제없다
+
+## 확인
+```bash
+dig @127.0.0.1 gitea.aim.internal +short   # server-dns에서 → 10.10.2.12
+dig @127.0.0.1 naver.com +short            # 외부 이름 전달
+```
+
+## VPN 사용자에게 적용
+`group_vars/vpn.yml`의 `dns_server`에 server-dns IP를 넣고 **server-vpn에서** VPN 플레이북을 실행한다. 개발자 설정 파일에 `DNS = <IP>`가 추가되므로 **모두에게 다시 전달**해야 한다.
+
+## 검증 (2026-12-15, 테스트 환경 BIND 9.18)
+| 시나리오 | 결과 |
+|---|---|
+| 2회 실행 | 2회차 `changed=0` |
+| `gitea`·`jenkins.aim.internal` 조회 | `10.10.2.12` |
+| 없는 이름 | `NXDOMAIN` |
+| 레코드 추가 후 조회 | 새 레코드 응답 |
+| 잘못된 IP 입력 | 실행 전 검사에서 중단 |
+| 외부 이름 전달 | 테스트 환경은 외부 DNS가 막혀 있어 미확인 → 실서버에서 확인 |
