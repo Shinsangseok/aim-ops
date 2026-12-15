@@ -34,14 +34,14 @@
 - 결정: server-ci에 이미 있는 Nginx(:80)를 리버스 프록시로 사용, 6개 이름 모두 `10.10.2.12`. 근거·비교 `docs/internal-proxy.md`
 - [x] 기존 Nginx 설정 확인(팀원 `zot.conf`: Zot 읽기 전용 pull), 팀원 동의 → `zot.aim.internal` 이름만 추가
 - [x] `aim-internal.conf` 적용: gitea·jenkins·sonar (V18). 사본 `nginx/`
-- [ ] DNS `sonar` 추가 (다음 날 아침), `grafana`·`argocd`는 2단계
+- [x] DNS `sonar` 추가, PC(VPN) `http://sonar.aim.internal` `200`. `grafana`·`argocd`는 2단계
 - [ ] 도구별 주소 설정 (Gitea ROOT_URL, Jenkins URL, SonarQube base URL)
 - [ ] k8s Grafana·Argo CD 노출 방식 확인 → server 블록 추가, Grafana root_url, Argo insecure
 
 ## Infra DNS 결정 (2026-12-15)
 - dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정
 - dns-labs에서 옮기지 않은 기능: `*.apps` 와일드카드(Ingress), 역방향 PTR, Prometheus 메트릭, 질의 로그 → 아래 "남은 작업"
-- 검증용 VM dns-01, k8s-01은 정리 예정 (팀 확인 → 정지 → 다음 날 삭제, FIP·볼륨·`cnc-wp-dns-sg` 함께 정리)
+- 검증용 VM dns-01, k8s-01: 12-15 정지 확인 후 **인스턴스 삭제 완료**. `cnc-wp-dns-sg` 삭제 완료. 남은 자원(추가 볼륨, 미사용 FIP, 키 페어 `dns-key`) 정리 확인 필요. 같은 `10.60.0.x` 대역의 `cnc-wp-app-01`은 다른 프로젝트라 그대로 둠
 
 ## server-ci 바인딩 변경 (2026-12-15, 완료)
 - Gitea(3000·2222), Zot(5000)에 `10.10.2.12` 바인딩 추가 (`127.0.0.1` 유지). 컨테이너만 같은 설정으로 재생성, 데이터·자동 시작 그대로
@@ -78,7 +78,10 @@
 - [x] 팀원 4명 VPN 발급 (12-15): minseok `.3`, jiin `.4`, jeonghoon `.5`, sungil `.6`. 설정 파일 1:1 전달, 키 백업 갱신(`wg-backup-20261215b`, 피어 5명)
 - [x] 팀원별 접속 확인: 팀원 전원 VPN 설치·Gitea 접속 완료 (12-15)
 - [x] server-vpn 정리: 예전 폴더 `~/aim-vpn`·설정 복사본 `~/sangseok.conf` 삭제, `~/aim-vpn-ansible` 최신으로 pull (12-15)
-- [ ] dns-01, k8s-01 정리 + dns-labs README에 "Infra DNS는 BIND9로 이전" 기록
+- [x] dns-01, k8s-01 인스턴스 삭제 (12-15)
+- [x] `cnc-wp-dns-sg` 삭제 (연결 장치·원격 참조 없음 확인 후, 12-15)
+- [ ] 남은 자원 정리 확인: Block Storage, Floating IP, 키 페어 `dns-key`
+- [ ] dns-labs README에 "Infra DNS는 BIND9로 이전" 기록 (커밋 여부 확인)
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
 - [ ] 저장소 private 전환 (오늘 작업 후) + server-vpn·server-dns에 읽기 전용 Deploy key

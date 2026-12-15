@@ -35,7 +35,7 @@ server-ci Nginx :80  (server_name으로 분기)
 |---|---|---|---|
 | `gitea.aim.internal` | `aim-internal.conf` | → `127.0.0.1:3000` | server-ci `200`, PC(VPN) `200` |
 | `jenkins.aim.internal` | `aim-internal.conf` | → `127.0.0.1:8080` | `403`(로그인 화면, 정상) |
-| `sonar.aim.internal` | `aim-internal.conf` | → `127.0.0.1:9000` | server-ci `200`. **DNS 미등록** (다음 단계) |
+| `sonar.aim.internal` | `aim-internal.conf` | → `127.0.0.1:9000` | server-ci `200`, DNS 추가 후 PC(VPN) `200` |
 | `zot.aim.internal` | `zot.conf` (팀원) | → `127.0.0.1:5000`, **읽기 전용·익명 pull** | 이름·IP 모두 이미지 목록, PC(VPN) 목록 |
 | `10.10.2.12` (IP, 그 외 모든 이름) | `zot.conf` (기본 서버) | Zot 읽기 전용 | 기존 동작 유지 |
 
@@ -77,7 +77,7 @@ sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ### 다음 단계
-- [ ] DNS `sonar` 추가 (`group_vars/dns.yml`)
+- [x] DNS `sonar` 추가 (12-15 18시 전, server-dns `failed=0`, PC `200`)
 - [ ] 도구 주소 설정: Gitea `ROOT_URL = http://gitea.aim.internal/`(재시작), Jenkins 관리 → System → Jenkins URL `http://jenkins.aim.internal/`, SonarQube Server base URL
 - [ ] Grafana·Argo CD: k8s 노출 방식 확인 → `aim-internal.conf`에 server 블록 추가, DNS `grafana`·`argocd`, Grafana `root_url`, Argo CD `server.insecure`
 - [ ] k8s에서 이름(80번)으로 쓰려면 sg-ci `TCP 80 ← 10.10.3.0/24`

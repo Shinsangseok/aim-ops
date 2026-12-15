@@ -19,7 +19,7 @@ VPN 사용자는 내부 서브넷 전체(10.10.1.0/24, 10.10.2.0/24, 10.10.3.0/2
 | 수신 | 임의 | - | 보안 그룹 `sg-vpn` | VPN 내부 접근 |
 
 - 넣은 곳: `sg-bastion`, `sg-ci`, `sg-dns`, `sg-k8s`, `sg-k8s-worker`, `sg-lb`, `sg-nfs-server`, `sg-obj`
-- 넣지 않은 곳: `sg-vpn`(자기 자신), `default`(다른 VM까지 열림), `kubeflow-sg`(k8s 노드는 sg-k8s 계열로 이미 허용), `cnc-wp-app-sg`·`cnc-wp-dns-sg`(정리 대상)
+- 넣지 않은 곳: `sg-vpn`(자기 자신), `default`(다른 VM까지 열림), `kubeflow-sg`(k8s 노드는 sg-k8s 계열로 이미 허용), `cnc-wp-app-sg`(다른 프로젝트)
 - 클라이언트 `.conf`의 `AllowedIPs = 10.10.0.0/16, 10.99.0.0/24`는 처음부터 VPC 전체였다. 막고 있던 것은 보안 그룹이다. 주소 뒤 `/32`는 각자 VPN 주소가 1개라는 뜻일 뿐 접근 범위와 관계없다.
 - 영향: VPN 키를 가진 사람은 내부 서버의 모든 포트에 접근할 수 있다. `.conf` 파일은 공유·업로드 금지, 퇴사·분실 시 즉시 피어 삭제(V6).
 - 새 내부 보안 그룹을 만들면 이 규칙도 같이 넣는다. 아래 표의 포트별 `sg-vpn` 규칙은 이 규칙에 포함되지만, 나중에 범위를 좁힐 때를 대비해 남겨 둔다.
@@ -71,9 +71,9 @@ Jenkins(8080)는 12-15 오후 포트를 공개해 VPN에서 접속된다 (V17). 
 | 송신 | 임의 | - | `0.0.0.0/0`, `::/0` | 기본 |
 
 ## 범위 밖 (다른 팀원 관리)
-`sg-k8s`, `sg-k8s-worker`, `sg-lb`, `sg-nfs-server`, `sg-obj`, `kubeflow-sg`, `default`, `cnc-wp-app-sg`, `cnc-wp-dns-sg`
+`sg-k8s`, `sg-k8s-worker`, `sg-lb`, `sg-nfs-server`, `sg-obj`, `kubeflow-sg`, `default`, `cnc-wp-app-sg` (`cnc-wp-app-sg`는 CNC 프로젝트 `cnc-wp-app-01`이 사용 중, 건드리지 않음)
 - 이 중 `sg-k8s`, `sg-k8s-worker`, `sg-lb`, `sg-nfs-server`, `sg-obj`에는 `임의 ← sg-vpn` 1줄만 이 저장소 작업으로 추가했다 (나머지 규칙은 각 담당자 관리)
-- `cnc-wp-dns-sg`: CoreDNS 검증용 VM(dns-01)의 것으로 추정. dns-01·k8s-01 정리 시 다른 VM이 쓰지 않으면 함께 삭제
+- `cnc-wp-dns-sg`: CoreDNS 검증용 VM(dns-01)용. dns-01·k8s-01 삭제 후 연결된 장치 없음, `cnc-wp-app-sg`·`default` 규칙에서 원격 참조 없음 확인 → **12-15 삭제** (보안 그룹 13개 → 12개)
 
 ## 변경 이력
 | 날짜 | 보안 그룹 | 변경 |
@@ -83,3 +83,4 @@ Jenkins(8080)는 12-15 오후 포트를 공개해 VPN에서 접속된다 (V17). 
 | 2026-12-15 | sg-ci | `TCP 3000, 2222 ← sg-vpn` 추가 (Gitea 바인딩 변경 전에 미리) |
 | 2026-12-15 | sg-ci | `ALL ICMP ← sg-vpn` 추가 |
 | 2026-12-15 | sg-bastion, sg-ci, sg-dns, sg-k8s, sg-k8s-worker, sg-lb, sg-nfs-server, sg-obj | `임의 ← sg-vpn` 추가 (VPN 내부 전체 접근, 팀 요청) |
+| 2026-12-15 | cnc-wp-dns-sg | 삭제 (검증 VM dns-01 삭제 후 미사용, 원격 참조 없음 확인) |
