@@ -14,6 +14,15 @@
 - [x] V8 재부팅 후 자동 복구 확인
 - [x] VPN → server-ci 경로 확인 (`ping 10.10.2.12`, V4 경로). sg-ci에 `ALL ICMP ← sg-vpn` 추가 (장애 확인용으로 유지)
 - [x] server-dns 사설 IP 확인: `10.10.2.16`
+- [x] server-dns에 BIND9 적용 (`dns.yml`, 2회차 `changed=0`, 내부·외부 이름 응답) (V11)
+- [x] VPN `dns_server: 10.10.2.16` 적용, 내 PC 설정에 `DNS` 추가 → 이름 조회·이름으로 SSH 확인 (V12, V13)
+- [x] V5 Split Tunnel 확인
+- [x] 보안 그룹 규칙 문서화 (`docs/security-groups.md`), CoreDNS 절차 문서화 (`docs/k8s-coredns.md`)
+
+## Infra DNS 결정 (2026-12-15)
+- dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정
+- dns-labs에서 옮기지 않은 기능: `*.apps` 와일드카드(Ingress), 역방향 PTR, Prometheus 메트릭, 질의 로그 → 아래 "남은 작업"
+- 검증용 VM dns-01, k8s-01은 정리 예정 (팀 확인 → 정지 → 다음 날 삭제, FIP·볼륨·`cnc-wp-dns-sg` 함께 정리)
 
 ## Gitea 바인딩 방침 (2026-12-15)
 - 팀원 작업 중이라 당분간 `127.0.0.1` 유지. 팀 도식에 nginx가 없으므로 nginx는 쓰지 않는다
@@ -38,13 +47,17 @@
 
 ## 남은 작업
 - [ ] 도구 준비 후 sg-ci에 `원격: sg-vpn` → 도구 포트 허용 → V4 완료
-- [ ] V5 (Split Tunnel), V6 (피어 삭제), V7 (미등록 키 차단)
+- [ ] V6 (피어 삭제), V7 (미등록 키 차단)
 - [x] Ansible 플레이북 작성·테스트 (`ansible/`, 테스트 환경에서 기존 키 유지·멱등·추가/삭제 확인)
 - [x] server-vpn에서 Ansible 실제 적용 (기존 키 유지, 재실행 `changed=0`, V10)
 - [x] server-dns VM 생성 (App-private, sg-dns: 53 ← sg-vpn·10.10.3.0/24·10.10.2.0/24, 22 ← sg-bastion)
 - [x] BIND9 플레이북 작성·테스트 (`ansible/dns.yml`)
-- [ ] server-dns(`10.10.2.16`)에 BIND9 적용 → VPN `dns_server` 설정 → 팀원 설정 파일 재전달
-- [ ] CoreDNS: `aim.internal` → BIND9 조건부 전달
+- [ ] 팀원 피어 발급 시 새 설정 파일(DNS 포함) 전달. 이미 받은 사람은 `DNS = 10.10.2.16` 한 줄 추가
+- [ ] CoreDNS: `aim.internal` → BIND9 조건부 전달 (`docs/k8s-coredns.md`, 팀 공지 후)
+- [ ] dns-01, k8s-01 정리 + dns-labs README에 "Infra DNS는 BIND9로 이전" 기록
+- [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
+- [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
+- [ ] 저장소 private 전환 (오늘 작업 후) + server-vpn·server-dns에 읽기 전용 Deploy key
 - [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http)
 - [ ] 팀원 피어 발급 및 1:1 전달
 - [ ] 다이어그램 정리: 검은 박스 예시 IP, `*.example.com` 라벨, 외부 개발자 경로(VPN 경유), Bastion 추가

@@ -8,14 +8,19 @@
 | V2 | 포트 대기 | `sudo ss -ulnp \| grep 51820` | UDP 51820 LISTEN | ✅ `0.0.0.0:51820`, `[::]:51820` | 2026-12-14 |
 | V3 | 클라이언트 연결 | `sudo wg show` / 클라이언트 앱 | `latest handshake` 표시 | ✅ 핸드셰이크 12초 전, 송수신 확인 (Windows 클라이언트) | 2026-12-14 |
 | V4 | 내부 접근 | (PC) `ping <도구 VM 사설 IP>` | 응답 | ⏳ 경로 확인: (PC, VPN) `ping 10.10.2.12` 응답, TTL 63(server-vpn 1홉 경유). sg-ci에 `ALL ICMP ← sg-vpn` 추가. Gitea가 `127.0.0.1`에만 바인딩되어 도구 포트는 바인딩 변경 후 확인 (`sg-vpn → 3000/2222` 추가 예정) | 2026-12-15 |
-| V5 | Split Tunnel | (PC) 일반 사이트 접속 | VPN 없이도 정상 | | |
+| V5 | Split Tunnel | (PC, VPN) `tracert -d -h 3 8.8.8.8` | 첫 홉이 공유기 (`10.99.0.1` 아님) | ✅ 첫 홉 `192.168.1.1`(공유기). 인터넷 트래픽은 VPN을 타지 않음 | 2026-12-15 |
 | V6 | 피어 삭제 | `wg-del-peer.sh <이름>` 후 재연결 | 핸드셰이크 실패 | | |
 | V7 | 키 미등록 접속 차단 | 등록 안 된 키로 연결 | 응답 없음 | | |
 | V8 | 재부팅 후 자동 복구 | VM 중지·시작 후 아무 조치 없이 클라이언트 연결 → `ping 10.10.1.77` | 응답 | ✅ 18시 정지 후 08:59:26 부팅, 08:59:32 systemd가 `wg-quick@wg0` 자동 시작, `active`. 서버 조치 없이 PC → server-ci ping 성공 (NAT도 자동 복구) | 2026-12-15 |
 | V9 | VPN 경유 관리 SSH | (PC, VPN 연결) `ssh rocky@10.10.1.77` | 접속 (SG에 관리자 공인 IP 규칙 없이) | ✅ 접속 | 2026-12-14 |
 | V10 | Ansible 멱등성 (실서버) | `sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml` 2회 | 2회차 `changed=0`, VPN 접속 유지 | ✅ 1회차 `changed=3`(주석 반영·reload), 2회차 `changed=0`, VPN 경유 SSH 유지 | 2026-12-14 |
+| V11 | 내부 DNS 서버 | (server-dns) `dns.yml` 2회, `dig @127.0.0.1 gitea.aim.internal` / `naver.com` | 2회차 `changed=0`, 내부·외부 이름 응답 | ✅ 1회차 `changed=5`, 2회차 `changed=0`. `gitea` → `10.10.2.12`, `naver.com` → 외부 IP 4개(전달 정상), `@10.10.2.16` 응답 | 2026-12-15 |
+| V12 | VPN 경유 DNS 도달 | (PC, VPN) `nslookup gitea.aim.internal 10.10.2.16` | `10.10.2.12` | ✅ 응답 (sg-dns `53 ← sg-vpn` 동작). "서버: UnKnown"은 PTR 미설정 때문이며 정상 | 2026-12-15 |
+| V13 | VPN 사용자 이름 조회 | (PC, `DNS = 10.10.2.16`) `Resolve-DnsName gitea.aim.internal`, `ping gitea.aim.internal`, `ssh rocky@vpn.aim.internal`, `Resolve-DnsName naver.com` | 내부 이름·외부 이름 모두 조회 | ✅ 모두 성공. server-vpn 재적용은 `clients/sangseok.conf`만 `changed=1`, `wg0.conf` 변경 없음(접속 유지) | 2026-12-15 |
 
 ## 메모
 - 이미지에 firewalld가 없어 방화벽 단계는 건너뜀. 접근 통제는 보안 그룹(sg-vpn)이 담당하고, NAT는 wg0의 PostUp(nftables)으로 적용됨 (`sudo nft list table ip wgnat`로 확인).
 - `net.ipv4.ip_forward = 1` 확인.
+- Windows에서 이름 조회 확인은 `nslookup`이 아니라 `Resolve-DnsName`·`ping`으로 한다. `nslookup`은 Windows 리졸버를 거치지 않아 VPN DNS가 적용돼도 공유기 DNS를 보여 줄 수 있다.
+- WireGuard 앱의 엔드포인트 표시는 DuckDNS를 IP로 바꿔 보여 준 것이다 (설정 파일은 `vpn-aimw.duckdns.org`).
 - VPN으로 들어온 트래픽은 VM 안에서 풀리므로 보안 그룹은 UDP 51820만 검사한다. 그래서 VPN 연결 시 sg-vpn에 SSH 규칙을 추가하지 않아도 사설 IP로 관리 SSH가 된다 (V9).

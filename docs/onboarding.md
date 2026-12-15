@@ -25,19 +25,26 @@ VPN을 켠 상태에서 브라우저로 접속한다.
 
 | 도구 | 주소 |
 |---|---|
-| Gitea (웹) | http://10.10.2.12:3000 |
-| Gitea (git clone, SSH) | `ssh://git@10.10.2.12:2222/<조직>/<저장소>.git` |
-| Zot (이미지 저장소) | `10.10.2.12:5000` |
-| Jenkins | (확인 후 채움) |
-| SonarQube | (확인 후 채움) |
+| Gitea (웹) | http://gitea.aim.internal:3000 (준비 중: 포트 공개 후 사용 가능) |
+| Gitea (git clone, SSH) | `ssh://git@gitea.aim.internal:2222/<조직>/<저장소>.git` (준비 중) |
+| Jenkins | `jenkins.aim.internal` (포트 확인 후 채움) |
+| Zot, SonarQube | (설치 위치 확정 후 채움) |
 
-> 내부 DNS(BIND9)가 준비되면 `gitea.aim.internal` 같은 이름 주소로 바뀐다.
+`*.aim.internal` 이름은 VPN을 켰을 때만 조회된다 (내부 DNS `10.10.2.16`).
+이름이 안 되면 같은 자리에 IP(`10.10.2.12`)를 넣어 본다.
+
+### 이름 조회 확인 (Windows PowerShell)
+```powershell
+Resolve-DnsName gitea.aim.internal
+```
+`10.10.2.12`가 나오면 정상. (`nslookup`은 VPN DNS를 무시할 수 있어 확인용으로 쓰지 않는다)
 
 ## 안 될 때
 | 증상 | 해결 |
 |---|---|
 | 활성화했는데 `마지막 핸드셰이크(Latest handshake)`가 안 뜸 | 학교·회사·카페 와이파이가 막는 경우가 있음 → 휴대폰 핫스팟으로 다시 시도. 그래도 안 되면 관리자에게 |
 | 핸드셰이크는 뜨는데 도구 페이지가 안 열림 | 관리자에게 (서버 쪽 설정 문제) |
+| `*.aim.internal` 이름을 못 찾음 | WireGuard 앱 인터페이스 정보에 `DNS 서버: 10.10.2.16`이 있는지 확인. 없으면 **편집** → `[Interface]`의 `Address` 줄 아래에 `DNS = 10.10.2.16` 추가 → 저장 → 비활성화·활성화 |
 | PC를 바꿈 / 파일을 잃어버림 | 관리자에게 재발급 요청 (기존 파일은 삭제 처리됨) |
 
 ## 꼭 지킬 것

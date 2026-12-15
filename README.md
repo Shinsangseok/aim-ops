@@ -37,7 +37,11 @@ sudo wg show                                # 접속 상태 (latest handshake)
 | `VPN_CIDR` / `VPN_PREFIX` | `10.99.0.0/24` / `10.99.0` | VPN 대역 (VPC와 겹치면 안 됨) |
 | `VPC_CIDR` | `10.10.0.0/16` | 클라이언트가 VPN으로 보낼 대역 |
 | `ENDPOINT` | `vpn-aimw.duckdns.org:51820` | 클라이언트 접속 주소 |
-| `DNS_SERVER` | (비어 있음) | BIND9 준비 후 입력. 지정하면 개발자 PC의 **모든** 이름 조회가 이 서버로 감 |
+| `DNS_SERVER` | (비어 있음) | BIND9 준비 후 입력. 지정하면 개발자 PC의 **모든** 이름 조회가 이 서버로 감 (Ansible에서는 `dns_server: 10.10.2.16` 적용 중) |
+
+## 내부 DNS
+- server-dns `10.10.2.16` (BIND9, `*.aim.internal`), Ansible `ansible/dns.yml`로 관리 → [ansible/README.md](ansible/README.md)
+- 보안 그룹 규칙: [docs/security-groups.md](docs/security-groups.md) / k8s 연동: [docs/k8s-coredns.md](docs/k8s-coredns.md)
 
 ## 개발자 PC
 1. WireGuard 공식 클라이언트 설치
