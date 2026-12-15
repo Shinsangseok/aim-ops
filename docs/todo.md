@@ -36,7 +36,10 @@
 - [x] `aim-internal.conf` 적용: gitea·jenkins·sonar (V18). 사본 `nginx/`
 - [x] DNS `sonar` 추가, PC(VPN) `http://sonar.aim.internal` `200`. `grafana`·`argocd`는 2단계
 - [ ] 도구별 주소 설정 (Gitea ROOT_URL, Jenkins URL, SonarQube base URL)
-- [ ] k8s Grafana·Argo CD 노출 방식 확인 → server 블록 추가, Grafana root_url, Argo insecure
+- [x] k8s 확인: Grafana·Argo CD 모두 ClusterIP, 공개 Envoy Gateway(server-lb 경유)에는 붙이지 않기로
+- [x] Grafana 테스트 연결 (NodePort 32618, sg-k8s-worker 규칙, Nginx, DNS) → `http://grafana.aim.internal` (V19)
+- [ ] Grafana 정식 입구 결정 (k8s 담당자): 유지 / 내부 전용 Envoy Gateway / 되돌리기 (되돌리는 4가지는 `docs/internal-proxy.md`)
+- [ ] Argo CD: k8s 담당자 요청으로 보류
 
 ## Infra DNS 결정 (2026-12-15)
 - dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정

@@ -1,6 +1,6 @@
 # 포트 없는 내부 주소 (리버스 프록시) 결정
 
-> 2026-12-15 결정. **1단계 적용 완료(17:50): Gitea·Jenkins·Zot·SonarQube.** Grafana·Argo CD는 다음 단계. 강사님 요청: 도구 주소에서 포트 번호를 없앤다 (`http://gitea.aim.internal`처럼).
+> 2026-12-15 결정. **1단계 적용 완료(17:50): Gitea·Jenkins·Zot·SonarQube. Grafana는 테스트 경로로 연결(19:15, k8s 담당자 허락).** Argo CD는 k8s 담당자 요청으로 손대지 않음. 강사님 요청: 도구 주소에서 포트 번호를 없앤다 (`http://gitea.aim.internal`처럼).
 
 ## 목표
 
@@ -10,7 +10,7 @@
 | Jenkins | `jenkins.aim.internal:8080` (터널 `localhost:18080`) | `http://jenkins.aim.internal` | server-ci `127.0.0.1:8080` |
 | Zot | `zot.aim.internal:5000` (터널 `localhost:15000`) | `http://zot.aim.internal` | server-ci `127.0.0.1:5000` |
 | SonarQube | 터널 `localhost:9000` | `http://sonar.aim.internal` | server-ci `127.0.0.1:9000` (`sonarqube` 컨테이너) |
-| Grafana | 터널 `localhost:13001` | `http://grafana.aim.internal` | k8s (노출 방식 확인 필요) |
+| Grafana | 터널 `localhost:13001` | `http://grafana.aim.internal` | k8s `monitoring/monitoring-grafana` (ClusterIP) → 테스트용 NodePort `32618` |
 | Argo CD | - | `http://argocd.aim.internal` | k8s (노출 방식 확인 필요) |
 
 브라우저는 포트를 생략하면 80번으로 접속한다. 80번에서 받아 **주소 이름(Host 헤더)을 보고 각 도구로 넘겨주는** 리버스 프록시를 하나 둔다.
@@ -37,6 +37,7 @@ server-ci Nginx :80  (server_name으로 분기)
 | `jenkins.aim.internal` | `aim-internal.conf` | → `127.0.0.1:8080` | `403`(로그인 화면, 정상) |
 | `sonar.aim.internal` | `aim-internal.conf` | → `127.0.0.1:9000` | server-ci `200`, DNS 추가 후 PC(VPN) `200` |
 | `zot.aim.internal` | `zot.conf` (팀원) | → `127.0.0.1:5000`, **읽기 전용·익명 pull** | 이름·IP 모두 이미지 목록, PC(VPN) 목록 |
+| `grafana.aim.internal` | `aim-internal.conf` | → worker 4대 `:32618` (NodePort `grafana-aim-nodeport`) | server-ci `200`, PC(VPN) `/api/health` `200` (V19). **테스트 구성** |
 | `10.10.2.12` (IP, 그 외 모든 이름) | `zot.conf` (기본 서버) | Zot 읽기 전용 | 기존 동작 유지 |
 
 설정 사본: 저장소 `nginx/aim-internal.conf`, `nginx/zot.conf`. 서버 위치: `/etc/nginx/conf.d/`. 백업: `/root/nginx.bak-20261215` (zot.conf 변경 직후에 만들어 zot.conf는 이름이 추가된 상태).
@@ -76,10 +77,47 @@ sudo sed -i 's/ zot.aim.internal;/;/' /etc/nginx/conf.d/zot.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
+## Grafana 테스트 연결 (2026-12-15 19시, k8s 담당자 허락)
+
+k8s 확인 결과 Grafana(`monitoring/monitoring-grafana`)와 Argo CD(`argocd/argocd-server`)는 둘 다 **ClusterIP**라 클러스터 밖에서 접근할 입구가 없다. HTTPRoute는 `cnc-wearpoint-route` 하나뿐인데, 이 Envoy Gateway는 server-lb(인터넷 공개) → NodePort 31302 경로라 **관리 화면을 붙이면 외부에 노출**된다. 그래서 테스트는 NodePort로 했다.
+
+- Argo CD: k8s 담당자가 "손대지 말 것" → 아무것도 만들지 않음 (처음 시도한 명령은 오타로 실패, 생성된 리소스 없음)
+- Grafana: 담당자가 테스트 허락
+
+```
+PC → grafana.aim.internal → server-ci Nginx :80 → worker 4대 :32618 (NodePort) → Grafana Pod :3000
+```
+
+### 바꾼 것 (되돌릴 때 이 4개)
+
+| 위치 | 변경 | 되돌리기 |
+|---|---|---|
+| k8s | `monitoring/grafana-aim-nodeport` NodePort 서비스 **추가** (기존 서비스 변경 없음) | `kubectl -n monitoring delete svc grafana-aim-nodeport` |
+| 보안 그룹 | `sg-k8s-worker`: `TCP 32618 ← sg-ci` (설명 "Grafana 테스트") | 콘솔에서 해당 규칙 삭제 |
+| server-ci Nginx | `aim-internal.conf`에 `upstream k8s_grafana` + `grafana.aim.internal` 블록 | 두 블록 삭제 → `nginx -t && systemctl reload nginx` |
+| DNS | `dns.yml`에 `grafana` | 줄 삭제 → server-dns `dns.yml` 적용 |
+
+### 시행착오 (기록)
+- `kubectl expose svc monitoring-grafana`는 **대상 포트를 서비스 포트(80)로 복사**했다. Grafana 컨테이너는 3000(이름 `grafana`)이라 응답이 없었다 (`endpoints`가 `:80`). `kubectl patch ... targetPort: grafana`로 고침 → `:3000`. 다시 만들 때는 `--target-port grafana`를 붙인다
+- `127.0.0.1:<NodePort>`는 응답하지 않을 수 있다(Cilium). 노드 IP로 확인한다
+- 보안 그룹 규칙은 추가 직후 몇 초 뒤에 반영됐다 (첫 시도 `000` → 재시도 `200`)
+
+### 다시 만들 때 (참고)
+```bash
+sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n monitoring expose svc monitoring-grafana --name grafana-aim-nodeport --type NodePort --target-port grafana
+```
+
+### 정식 방향 (k8s 담당자와 결정)
+- 추천: **내부 전용 Envoy Gateway**를 따로 만들고 HTTPRoute로 Grafana(이후 Argo CD 등)를 붙인 뒤, server-ci Nginx는 그 Gateway 하나로만 넘긴다. 팀 방식(Gateway API)과 일관되고 공개 Gateway와 분리된다
+- 옮겨도 팀원 주소(`http://grafana.aim.internal`)는 그대로다. Nginx `upstream`과 보안 그룹만 바뀐다
+- 기존 공개 Gateway(server-lb 경유)에 붙이는 방식은 쓰지 않는다
+
 ### 다음 단계
 - [x] DNS `sonar` 추가 (12-15 18시 전, server-dns `failed=0`, PC `200`)
 - [ ] 도구 주소 설정: Gitea `ROOT_URL = http://gitea.aim.internal/`(재시작), Jenkins 관리 → System → Jenkins URL `http://jenkins.aim.internal/`, SonarQube Server base URL
-- [ ] Grafana·Argo CD: k8s 노출 방식 확인 → `aim-internal.conf`에 server 블록 추가, DNS `grafana`·`argocd`, Grafana `root_url`, Argo CD `server.insecure`
+- [x] Grafana 테스트 연결 (아래 "Grafana 테스트 연결")
+- [ ] Grafana 정식 입구 결정 (k8s 담당자): 테스트 NodePort 유지 / 내부 전용 Envoy Gateway로 이전 / 되돌리기
+- [ ] Argo CD: k8s 담당자 요청으로 보류 ("손대지 말 것")
 - [ ] k8s에서 이름(80번)으로 쓰려면 sg-ci `TCP 80 ← 10.10.3.0/24`
 - [ ] nginx 설정을 Ansible로 관리 (지금은 저장소 `nginx/`에 사본만)
 
