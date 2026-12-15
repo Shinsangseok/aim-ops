@@ -17,6 +17,7 @@
 | V11 | 내부 DNS 서버 | (server-dns) `dns.yml` 2회, `dig @127.0.0.1 gitea.aim.internal` / `naver.com` | 2회차 `changed=0`, 내부·외부 이름 응답 | ✅ 1회차 `changed=5`, 2회차 `changed=0`. `gitea` → `10.10.2.12`, `naver.com` → 외부 IP 4개(전달 정상), `@10.10.2.16` 응답 | 2026-12-15 |
 | V12 | VPN 경유 DNS 도달 | (PC, VPN) `nslookup gitea.aim.internal 10.10.2.16` | `10.10.2.12` | ✅ 응답 (sg-dns `53 ← sg-vpn` 동작). "서버: UnKnown"은 PTR 미설정 때문이며 정상 | 2026-12-15 |
 | V13 | VPN 사용자 이름 조회 | (PC, `DNS = 10.10.2.16`) `Resolve-DnsName gitea.aim.internal`, `ping gitea.aim.internal`, `ssh rocky@vpn.aim.internal`, `Resolve-DnsName naver.com` | 내부 이름·외부 이름 모두 조회 | ✅ 모두 성공. server-vpn 재적용은 `clients/sangseok.conf`만 `changed=1`, `wg0.conf` 변경 없음(접속 유지) | 2026-12-15 |
+| V14 | k8s → 내부 DNS (CoreDNS 조건부 전달) | (k8s-control) `dig @10.96.0.10 gitea.aim.internal`, `dig @10.96.0.10 kubernetes.default.svc.cluster.local` | 내부 이름은 BIND 응답, 클러스터 이름은 기존대로 | ✅ 노드→BIND 직접 `10.10.2.12`. Corefile에 `aim.internal` 블록 추가(diff로 추가 줄만 확인) → CoreDNS 2개 Pod 모두 `Reloading complete`(같은 SHA) → `gitea.aim.internal` `10.10.2.12`, `kubernetes.default` `10.96.0.1` | 2026-12-15 |
 
 ## 메모
 - 이미지에 firewalld가 없어 방화벽 단계는 건너뜀. 접근 통제는 보안 그룹(sg-vpn)이 담당하고, NAT는 wg0의 PostUp(nftables)으로 적용됨 (`sudo nft list table ip wgnat`로 확인).

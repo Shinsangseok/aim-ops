@@ -9,7 +9,14 @@ Pod ──▶ CoreDNS ──┬─ *.cluster.local → 직접 응답 (기존 그
                   └─ 그 외            → 기존 설정대로
 ```
 
-> 상태: **미적용** (2026-12-15 기준, 팀 공지 후 적용 예정)
+> 상태: **적용 완료** (2026-12-15, 팀 승인 후). 검증 V14. 백업: k8s-control `~rocky/coredns-backup-20261215.yaml`
+
+## 이 클러스터 정보
+- kubeadm v1.33, 노드 5대 (k8s-control `10.10.3.81`, worker1~4), CoreDNS 서비스 IP `10.96.0.10`
+- **rocky 계정에는 kubeconfig가 없다.** 관리자 설정을 직접 지정해서 쓴다 (클러스터 최고 권한이므로 필요한 명령에만):
+  ```bash
+  K="sudo kubectl --kubeconfig /etc/kubernetes/admin.conf"   # 현재 터미널에서만 유효한 줄임말
+  ```
 
 ## 사전 조건 (완료)
 - sg-dns: `UDP·TCP 53 ← 10.10.3.0/24` 허용
@@ -17,42 +24,52 @@ Pod ──▶ CoreDNS ──┬─ *.cluster.local → 직접 응답 (기존 그
 - CoreDNS Pod의 질의는 보통 노드 IP(10.10.3.x)로 SNAT되어 나간다. 아래 확인 단계에서 실제로 응답이 오는지로 검증한다
 
 ## 적용 (k8s-control에서, 5분)
-**클러스터 전체 설정이므로 팀에 먼저 알린다.**
+**클러스터 전체 설정이므로 팀에 먼저 알리고, 끝나면 변경 내용·백업 위치를 공유한다.**
+
+0. 사전 확인: 노드에서 BIND 도달 `dig @10.10.2.16 gitea.aim.internal +short` → `10.10.2.12`
 
 1. 백업
    ```bash
-   kubectl -n kube-system get configmap coredns -o yaml > ~/coredns-backup-$(date +%Y%m%d).yaml
+   $K -n kube-system get configmap coredns -o yaml > ~/coredns-backup-$(date +%Y%m%d).yaml
    ```
-2. 수정: 기존 `.:53 { ... }` 블록은 건드리지 않고, 그 **다음 줄에** 아래 블록을 추가 (들여쓰기는 기존 블록에 맞춤)
+2. 새 Corefile 만들기 (기존 내용 + 블록, 아직 클러스터 변화 없음) → 눈으로 확인
    ```bash
-   kubectl -n kube-system edit configmap coredns
+   { $K -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}'; echo; cat <<'EOF2'
+   aim.internal:53 {
+       errors
+       cache 30
+       forward . 10.10.2.16
+   }
+   EOF2
+   } > /tmp/Corefile.new && cat /tmp/Corefile.new
    ```
-   ```
-       aim.internal:53 {
-           errors
-           cache 30
-           forward . 10.10.2.16
-       }
-   ```
-3. 반영 확인: kubeadm 기본 Corefile에는 `reload`가 있어 1~2분 안에 자동 반영된다
+   `kubectl edit`(YAML 안의 글을 vi로 직접 수정)은 들여쓰기 실수가 잦아 쓰지 않는다
+3. 미리 보기 (`diff`는 아무것도 바꾸지 않음). `+` 줄이 aim.internal 블록뿐이고 Corefile에 `-` 줄이 없어야 한다
    ```bash
-   kubectl -n kube-system logs -l k8s-app=kube-dns --tail=5
+   $K -n kube-system create configmap coredns --from-file=Corefile=/tmp/Corefile.new --dry-run=client -o yaml | $K diff -f -
+   ```
+4. 적용. `--dry-run`은 파이프 **앞** 명령에만 걸리고, 뒤의 `apply`가 실제로 바꾼다. `last-applied-configuration` 경고는 kubeadm이 만든 리소스를 처음 apply할 때 나오는 정상 메시지
+   ```bash
+   ls -l ~/coredns-backup-*.yaml && $K -n kube-system create configmap coredns --from-file=Corefile=/tmp/Corefile.new --dry-run=client -o yaml | $K apply -f -
+   ```
+5. 반영 확인: kubeadm 기본 Corefile에는 `reload`가 있어 1~2분 안에 자동 반영된다
+   ```bash
+   $K -n kube-system logs -l k8s-app=kube-dns --tail=3 --prefix
    ```
    `Reloading complete`가 보이면 정상. 오류가 보이면 바로 **되돌리기**
-4. Pod에서 조회
+6. 조회: 노드에서 CoreDNS 서비스 IP로 직접 질의 (Pod 없이 확인 가능)
    ```bash
-   kubectl run dnstest --rm -it --image=busybox:1.36 --restart=Never -- \
-     sh -c "nslookup gitea.aim.internal; nslookup kubernetes.default.svc.cluster.local"
+   DNSIP=$($K -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}'); dig @$DNSIP gitea.aim.internal +short; dig @$DNSIP kubernetes.default.svc.cluster.local +short
    ```
    - `gitea.aim.internal` → `10.10.2.12`
-   - `kubernetes.default...` → 정상 응답 (기존 기능이 깨지지 않았는지 확인)
+   - `kubernetes.default...` → `10.96.0.1` (기존 기능이 깨지지 않았는지 확인)
 
 ## 되돌리기
 ```bash
-kubectl apply -f ~/coredns-backup-<날짜>.yaml
+$K apply -f ~/coredns-backup-<날짜>.yaml
 ```
 
 ## 주의
-- 오타가 있으면 reload는 실패하고 **기존 설정으로 계속 동작**한다. 하지만 그 상태로 CoreDNS Pod가 재시작되면(노드 재부팅 등) 뜨지 못해 **클러스터 전체 이름 조회가 멈춘다.** 3번 로그 확인을 빼먹지 않는다
+- 오타가 있으면 reload는 실패하고 **기존 설정으로 계속 동작**한다. 하지만 그 상태로 CoreDNS Pod가 재시작되면(노드 재부팅 등) 뜨지 못해 **클러스터 전체 이름 조회가 멈춘다.** 5번 로그 확인을 빼먹지 않는다
 - server-dns가 꺼져 있으면 `aim.internal` 조회만 실패하고 나머지 이름은 영향 없다
 - **이미지 받기는 별개:** 이미지 pull은 Pod가 아니라 노드(containerd)가 하며 노드는 CoreDNS를 쓰지 않는다. `zot.aim.internal` 같은 레지스트리 이름을 쓰려면 노드의 DNS 설정(또는 containerd 설정)을 따로 해야 한다

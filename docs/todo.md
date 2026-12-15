@@ -19,6 +19,7 @@
 - [x] V5 Split Tunnel 확인
 - [x] 보안 그룹 규칙 문서화 (`docs/security-groups.md`), CoreDNS 절차 문서화 (`docs/k8s-coredns.md`)
 - [x] V6 (피어 삭제 → 즉시 차단), V7 (미등록 키 차단): 테스트 피어 vtest로 발급·사용·삭제 리허설 완료
+- [x] CoreDNS `aim.internal` → BIND 조건부 전달 적용, 팀 공유 (V14, `docs/k8s-coredns.md`)
 
 ## Infra DNS 결정 (2026-12-15)
 - dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정
@@ -56,7 +57,6 @@
 - [ ] 팀원 피어 발급 시 새 설정 파일(DNS 포함) 전달. 이미 받은 사람은 `DNS = 10.10.2.16` 한 줄 추가
 - [ ] 키 백업 방식 결정 (인스턴스 이미지 / 키만 암호화 보관) → README "장애 복구"
 - [ ] server-vpn 정리: 셸 스크립트 시절 clone `~/aim-vpn` 삭제 (현재는 `~/aim-vpn-ansible` 사용), 홈 폴더에 설정 파일 복사본이 없는지 확인
-- [ ] CoreDNS: `aim.internal` → BIND9 조건부 전달 (`docs/k8s-coredns.md`, 팀 공지 후)
 - [ ] dns-01, k8s-01 정리 + dns-labs README에 "Infra DNS는 BIND9로 이전" 기록
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
