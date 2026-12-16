@@ -46,7 +46,7 @@
 ## Infra DNS 결정 (2026-12-15)
 - dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정
 - dns-labs에서 옮기지 않은 기능: `*.apps` 와일드카드(Ingress), 역방향 PTR, Prometheus 메트릭, 질의 로그 → 아래 "남은 작업"
-- 검증용 VM dns-01, k8s-01: 12-15 정지 확인 후 **인스턴스 삭제 완료**. `cnc-wp-dns-sg` 삭제 완료. 남은 자원(추가 볼륨, 미사용 FIP, 키 페어 `dns-key`) 정리 확인 필요. 같은 `10.60.0.x` 대역의 `cnc-wp-app-01`은 다른 프로젝트라 그대로 둠
+- 검증용 VM dns-01, k8s-01: 12-15 정지 확인 후 **인스턴스 삭제 완료**. `cnc-wp-dns-sg` 삭제 완료. 남은 자원은 12-16 확인: Block Storage 14개·Floating IP 5개 모두 사용 중 인스턴스에 연결(남은 것 없음), 키 페어 `dns-key`는 사용하는 인스턴스가 없어 삭제. 같은 `10.60.0.x` 대역의 `cnc-wp-app-01`은 다른 프로젝트라 그대로 둠
 
 ## server-ci 바인딩 변경 (2026-12-15, 완료)
 - Gitea(3000·2222), Zot(5000)에 `10.10.2.12` 바인딩 추가 (`127.0.0.1` 유지). 컨테이너만 같은 설정으로 재생성, 데이터·자동 시작 그대로
@@ -86,7 +86,7 @@
 - [x] server-vpn 정리: 예전 폴더 `~/aim-vpn`·설정 복사본 `~/sangseok.conf` 삭제, `~/aim-vpn-ansible` 최신으로 pull (12-15)
 - [x] dns-01, k8s-01 인스턴스 삭제 (12-15)
 - [x] `cnc-wp-dns-sg` 삭제 (연결 장치·원격 참조 없음 확인 후, 12-15)
-- [ ] 남은 자원 정리 확인: Block Storage, Floating IP, 키 페어 `dns-key`
+- [x] 남은 자원 정리 (12-16): Block Storage·Floating IP는 남은 것 없음, `dns-key` 삭제 (인스턴스 13대 키: `goodee-mlops` 12, `cnc-wp-app-key` 1)
 - [ ] dns-labs README에 "Infra DNS는 BIND9로 이전" 기록 (커밋 여부 확인)
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
