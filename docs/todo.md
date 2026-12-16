@@ -59,14 +59,15 @@
 |---|---|---|
 | Gitea (`gitea_server_1`) | 컨테이너 있음, 정지 | 포트가 `127.0.0.1:3000`, `127.0.0.1:2222`에만 바인딩 → VPC에서 접근 불가 |
 | Jenkins (`jenkins` 외 테스트 2개) | 컨테이너 있음, 정지 | 8080이 호스트에 공개되지 않음 |
-| Zot, SonarQube | (12-14 기준) 없음 | 12-15 확인: Zot은 server-ci에 있음 (`zot`, 5000). SonarQube 미정 |
-| 공통 | 자동 시작 설정 없음 | 매일 18시 VM 정지 → 아침에 컨테이너가 안 뜸 |
+| Zot, SonarQube | (12-14 기준) 없음 | 12-15 확인: 둘 다 server-ci에 있음 (`zot` 5000, `sonarqube` 127.0.0.1:9000) |
+| 공통 | 자동 시작 설정 없음 | 매일 18시 VM 정지 → 아침에 컨테이너가 안 뜸. 12-16: 모두 systemd 서비스로 해결 (V21) |
 
 ## 팀 확인 필요
 - [x] Gitea 바인딩 변경 (12-15 완료)
 - [x] Jenkins 웹 포트 공개 (12-15, 실제 사용 컨테이너 `jenkins-ci`)
-- [ ] Zot, SonarQube 설치 위치 (server-ci / k8s)
-- [ ] 컨테이너 자동 시작 (`--restart=always` + `systemctl enable podman-restart`)
+- [x] Zot, SonarQube 설치 위치: 둘 다 server-ci
+- [x] 컨테이너 자동 시작: systemd 서비스 `ci-<이름>.service`로 통일 (Gitea·Zot 기존, SonarQube 12-16 추가, Jenkins는 Quadlet). `podman-restart`는 쓰지 않음 (V21)
+- [ ] 12-17 아침 SonarQube 자동 기동 재확인 (`sudo podman ps`, `curl -s http://127.0.0.1:9000/api/system/status`)
 - [ ] Object Storage 정체 (자체 설치 MinIO / NHN 관리형)
 - [ ] VDI 위치 (VPC 안이면 sg-ci·DNS 설정 필요)
 
