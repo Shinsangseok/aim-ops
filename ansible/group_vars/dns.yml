@@ -14,12 +14,12 @@ dns_forwarders:
 # 추가: 한 줄 넣고 실행 / 삭제: 줄을 지우고 실행
 # ns1(이 DNS 서버 자신)은 자동으로 등록된다
 dns_records:
+  - { name: vpn,     ip: "10.10.1.77" }   # server-vpn (관리용)
   - { name: gitea,   ip: "10.10.2.12" }   # server-ci
   - { name: jenkins, ip: "10.10.2.12" }   # server-ci
-  - { name: vpn,     ip: "10.10.1.77" }   # server-vpn (관리용)
   - { name: zot,     ip: "10.10.2.12" }   # server-ci (레지스트리 5000)
   - { name: sonar,   ip: "10.10.2.12" }   # server-ci (SonarQube, Nginx 80)
   - { name: grafana, ip: "10.10.2.12" }   # k8s Grafana (server-ci Nginx → NodePort 32618, 테스트)
+  - { name: argocd,  ip: "10.10.2.12" }   # k8s Argo CD (server-ci Nginx → NodePort 32619 HTTPS, 테스트)
   # 위치 확정 후 추가
-  # - { name: sonar, ip: "" }
   # - { name: s3,    ip: "" }
