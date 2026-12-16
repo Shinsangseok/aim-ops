@@ -84,4 +84,5 @@ Jenkins(8080)는 12-15 오후 포트를 공개해 VPN에서 접속된다 (V17). 
 | 2026-12-15 | sg-ci | `ALL ICMP ← sg-vpn` 추가 |
 | 2026-12-15 | sg-bastion, sg-ci, sg-dns, sg-k8s, sg-k8s-worker, sg-lb, sg-nfs-server, sg-obj | `임의 ← sg-vpn` 추가 (VPN 내부 전체 접근, 팀 요청) |
 | 2026-12-15 | sg-k8s-worker | `TCP 32618 ← sg-ci` 추가 (Grafana 테스트 NodePort, server-ci Nginx → worker). 정식 입구 결정 후 정리 |
+| 2026-12-16 | sg-k8s-worker | `TCP 32619 ← sg-ci` 추가 (Argo CD 테스트 NodePort, server-ci Nginx → worker). 정식 입구 결정 후 정리 |
 | 2026-12-15 | cnc-wp-dns-sg | 삭제 (검증 VM dns-01 삭제 후 미사용, 원격 참조 없음 확인) |

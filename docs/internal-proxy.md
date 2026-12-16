@@ -1,6 +1,6 @@
 # 포트 없는 내부 주소 (리버스 프록시) 결정
 
-> 2026-12-15 결정. **1단계 적용 완료(17:50): Gitea·Jenkins·Zot·SonarQube. Grafana는 테스트 경로로 연결(19:15, k8s 담당자 허락).** Argo CD는 k8s 담당자 요청으로 손대지 않음. 강사님 요청: 도구 주소에서 포트 번호를 없앤다 (`http://gitea.aim.internal`처럼).
+> 2026-12-15 결정. **1단계 적용 완료(17:50): Gitea·Jenkins·Zot·SonarQube. Grafana는 테스트 경로로 연결(19:15, k8s 담당자 허락). Argo CD도 12-16 테스트 경로로 연결(k8s 담당자 허락, Argo 설정 변경 없음).** 강사님 요청: 도구 주소에서 포트 번호를 없앤다 (`http://gitea.aim.internal`처럼).
 
 ## 목표
 
@@ -11,7 +11,7 @@
 | Zot | `zot.aim.internal:5000` (터널 `localhost:15000`) | `http://zot.aim.internal` | server-ci `127.0.0.1:5000` |
 | SonarQube | 터널 `localhost:9000` | `http://sonar.aim.internal` | server-ci `127.0.0.1:9000` (`sonarqube` 컨테이너) |
 | Grafana | 터널 `localhost:13001` | `http://grafana.aim.internal` | k8s `monitoring/monitoring-grafana` (ClusterIP) → 테스트용 NodePort `32618` |
-| Argo CD | - | `http://argocd.aim.internal` | k8s (노출 방식 확인 필요) |
+| Argo CD | - | `http://argocd.aim.internal` | k8s `argocd/argocd-server` (ClusterIP, HTTPS) → 테스트용 NodePort `32619` |
 
 브라우저는 포트를 생략하면 80번으로 접속한다. 80번에서 받아 **주소 이름(Host 헤더)을 보고 각 도구로 넘겨주는** 리버스 프록시를 하나 둔다.
 
@@ -81,7 +81,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 k8s 확인 결과 Grafana(`monitoring/monitoring-grafana`)와 Argo CD(`argocd/argocd-server`)는 둘 다 **ClusterIP**라 클러스터 밖에서 접근할 입구가 없다. HTTPRoute는 `cnc-wearpoint-route` 하나뿐인데, 이 Envoy Gateway는 server-lb(인터넷 공개) → NodePort 31302 경로라 **관리 화면을 붙이면 외부에 노출**된다. 그래서 테스트는 NodePort로 했다.
 
-- Argo CD: k8s 담당자가 "손대지 말 것" → 아무것도 만들지 않음 (처음 시도한 명령은 오타로 실패, 생성된 리소스 없음)
+- Argo CD: 12-15에는 k8s 담당자가 "손대지 말 것" → 아무것도 만들지 않음 (처음 시도한 명령은 오타로 실패, 생성된 리소스 없음). 12-16 허락 후 연결 → 아래 "Argo CD 테스트 연결"
 - Grafana: 담당자가 테스트 허락
 
 ```
@@ -111,6 +111,52 @@ sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n monitoring expose svc mo
 - 추천: **내부 전용 Envoy Gateway**를 따로 만들고 HTTPRoute로 Grafana(이후 Argo CD 등)를 붙인 뒤, server-ci Nginx는 그 Gateway 하나로만 넘긴다. 팀 방식(Gateway API)과 일관되고 공개 Gateway와 분리된다
 - 옮겨도 팀원 주소(`http://grafana.aim.internal`)는 그대로다. Nginx `upstream`과 보안 그룹만 바뀐다
 - 기존 공개 Gateway(server-lb 경유)에 붙이는 방식은 쓰지 않는다
+
+## Argo CD 테스트 연결 (2026-12-16, k8s 담당자 허락)
+
+조건: **영향 없게.** Argo CD 설정(ConfigMap)·기존 `argocd-server` 서비스·Pod는 건드리지 않고 **추가만** 했다. Grafana와 같은 구조다.
+
+```
+PC → argocd.aim.internal → server-ci Nginx :80 → worker 4대 :32619 (NodePort, HTTPS) → argocd-server Pod :8080
+```
+
+### 바꾼 것 (되돌릴 때 이 4개)
+
+| 위치 | 변경 | 되돌리기 |
+|---|---|---|
+| k8s | `argocd/argocd-aim-nodeport` NodePort `32619` 서비스 **추가** (`443 → 8080`, selector는 `argocd-server`와 같음) | `kubectl -n argocd delete svc argocd-aim-nodeport` |
+| 보안 그룹 | `sg-k8s-worker`: `TCP 32619 ← sg-ci` (설명 "Argo CD 테스트") | 콘솔에서 해당 규칙 삭제 |
+| server-ci Nginx | `aim-internal.conf`에 `upstream k8s_argocd` + `argocd.aim.internal` 블록. 백업 `/root/aim-internal.conf.bak-20261216` | 두 블록 삭제(또는 백업 복원) → `nginx -t && systemctl reload nginx` |
+| DNS | `dns.yml`에 `argocd` | 줄 삭제 → server-dns `dns.yml` 적용 |
+
+### Grafana와 다른 점
+- **Argo CD는 HTTPS로만 응답한다** (`server.insecure` 설정 없음). 그래서 Nginx가 `proxy_pass https://...` + `proxy_ssl_verify off`(자체 서명 인증서)로 넘긴다. Argo CD를 HTTP 모드로 바꾸지 않아도 된다
+- **로그인 쿠키의 `Secure` 표시**: Argo CD는 HTTPS 모드에서 로그인 쿠키(`argocd.token`)에 `Secure`를 붙인다. 브라우저는 `http://` 주소에서 `Secure` 쿠키를 저장하지 않으므로, 그대로 두면 로그인해도 다시 로그인 화면으로 돌아간다. Nginx `proxy_cookie_flags ~ nosecure;`로 표시만 떼어 브라우저가 쿠키를 저장하게 했다 (Argo CD 설정 변경 없음). 쿠키는 VPN(WireGuard) 터널 안에서만 오간다
+- CLI(`argocd`)로 이 주소를 쓸 때는 `--grpc-web`을 붙인다
+
+### 적용 명령 (기록)
+```bash
+# k8s-control: 서비스 내용을 직접 적어서 생성 (expose는 대상 포트를 잘못 복사할 수 있음). 먼저 --dry-run=server
+echo '{"apiVersion":"v1","kind":"Service","metadata":{"name":"argocd-aim-nodeport","namespace":"argocd","annotations":{"description":"server-ci nginx -> argocd.aim.internal (test, 2026-12-16)"}},"spec":{"type":"NodePort","selector":{"app.kubernetes.io/instance":"argocd","app.kubernetes.io/name":"argocd-server"},"ports":[{"name":"https","port":443,"targetPort":8080,"nodePort":32619,"protocol":"TCP"}]}}' | sudo kubectl --kubeconfig /etc/kubernetes/admin.conf apply -f -
+sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n argocd get endpoints argocd-aim-nodeport   # <Pod IP>:8080
+curl -sk https://10.10.3.81:32619/healthz                                                           # ok
+
+# server-ci (SG 규칙 추가 후)
+for n in 10.10.3.50 10.10.3.96 10.10.3.16 10.10.3.93; do echo "$n $(curl -sk -m 3 https://$n:32619/healthz)"; done
+sudo cp -a /etc/nginx/conf.d/aim-internal.conf /root/aim-internal.conf.bak-20261216
+# (argocd 블록 덧붙임: 저장소 nginx/aim-internal.conf 참고)
+sudo nginx -t && sudo systemctl reload nginx
+curl -s -H 'Host: argocd.aim.internal' http://10.10.2.12/healthz                                    # ok
+```
+
+### 확인 (V22)
+- server-ci: worker 4대 `ok`, Nginx 경유 `healthz` `ok`, 첫 화면 `200`. 기존 도구 응답 변화 없음 (gitea `200`, jenkins `403`, sonar `200`, grafana `302`)
+- server-dns: `changed=2`(존 파일, reload), `failed=0`. PC `nslookup argocd.aim.internal` → `10.10.2.12`
+- PC 브라우저: `http://argocd.aim.internal` 로그인, 페이지 이동 정상 (Sync 등 변경 버튼은 누르지 않음)
+
+### 시행착오 (기록)
+- 처음 `dns.yml` 적용 때 `changed=0`: GitHub 웹 편집기에서 커밋이 안 된 상태로 `git pull`했다. 커밋 기록을 확인하고 다시 적용 → `changed=2`
+- 보안 그룹 규칙 추가 전에는 worker 응답 없음(빈 값) → 규칙 추가 후 `ok`
 
 ## Gitea 주소 설정 (2026-12-15 19:30)
 
@@ -150,7 +196,9 @@ Gitea 실시간 알림(`/-/ws`)은 WebSocket이다. 처음 gitea 블록에 `Upgr
 - [ ] SonarQube 관리 → 일반 → Server base URL `http://sonar.aim.internal`
 - [x] Grafana 테스트 연결 (아래 "Grafana 테스트 연결")
 - [ ] Grafana 정식 입구 결정 (k8s 담당자): 테스트 NodePort 유지 / 내부 전용 Envoy Gateway로 이전 / 되돌리기
-- [ ] Argo CD: k8s 담당자 요청으로 보류 ("손대지 말 것")
+- [x] Argo CD 테스트 연결 (12-16, 위 "Argo CD 테스트 연결", V22)
+- [ ] Argo CD 정식 입구 결정 (k8s 담당자): Grafana와 함께 내부 전용 Envoy Gateway로 옮길지 결정
+- [ ] (보류) Zot 레지스트리 주소를 이름으로: 이름 입구에서 push 허용 + Jenkinsfile `REGISTRY` + `aim-deploy` 매니페스트 이미지 주소 + 노드 containerd를 **같은 날 함께** 바꿔야 함 (매니페스트만 옛 주소면 배포 태그 갱신이 조용히 멈춤). 담당자 일정 맞춰 진행
 - [ ] k8s에서 이름(80번)으로 쓰려면 sg-ci `TCP 80 ← 10.10.3.0/24`
 - [ ] nginx 설정을 Ansible로 관리 (지금은 저장소 `nginx/`에 사본만)
 

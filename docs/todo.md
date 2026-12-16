@@ -41,7 +41,9 @@
 - [x] k8s 확인: Grafana·Argo CD 모두 ClusterIP, 공개 Envoy Gateway(server-lb 경유)에는 붙이지 않기로
 - [x] Grafana 테스트 연결 (NodePort 32618, sg-k8s-worker 규칙, Nginx, DNS) → `http://grafana.aim.internal` (V19)
 - [ ] Grafana 정식 입구 결정 (k8s 담당자): 유지 / 내부 전용 Envoy Gateway / 되돌리기 (되돌리는 4가지는 `docs/internal-proxy.md`)
-- [ ] Argo CD: k8s 담당자 요청으로 보류
+- [x] Argo CD 테스트 연결 (12-16, k8s 담당자 허락): NodePort 32619(HTTPS), sg-k8s-worker 규칙, Nginx(`proxy_cookie_flags ~ nosecure`), DNS → `http://argocd.aim.internal` (V22). Argo 설정 변경 없음
+- [ ] Argo CD 정식 입구 결정 (Grafana와 함께, k8s 담당자)
+- [ ] (보류) Zot 레지스트리 주소를 이름으로 (`docs/internal-proxy.md` 다음 단계 참고)
 
 ## Infra DNS 결정 (2026-12-15)
 - dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정

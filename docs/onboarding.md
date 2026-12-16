@@ -32,6 +32,7 @@ VPN을 켠 상태에서 브라우저로 접속한다.
 | SonarQube | http://sonar.aim.internal |
 | Zot (이미지 받기) | `zot.aim.internal` (예: `zot.aim.internal/aim/backend:<태그>`). **push는 `zot.aim.internal:5000`** |
 | Grafana | http://grafana.aim.internal (테스트 구성) |
+| Argo CD | http://argocd.aim.internal (테스트 구성, CLI는 `--grpc-web`) |
 
 예전 포트 주소(`:3000`, `:8080` 등)도 계속 된다. 이미 내려받은 저장소의 원격 주소가 `localhost:13000` 같은 터널 주소면 한 번 바꾼다:
 ```bash
