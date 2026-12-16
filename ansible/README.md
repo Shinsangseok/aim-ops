@@ -5,6 +5,37 @@
 - **개발자 목록을 파일로 관리**: `group_vars/vpn.yml`의 `peers`에 넣고 빼면 추가·삭제가 끝난다
 - 셸 스크립트로 이미 발급한 사람은 **기존 키를 그대로 가져온다** (설정 파일 재전달 불필요)
 
+## 한눈에 보기 (서버별로 쓰는 파일)
+> Ansible 설정은 하나의 Git 저장소에 있고, 서버마다 자기 역할에 맞는 playbook과 변수 파일만 실행한다. VPN 서버는 `site.yml`로 WireGuard를, DNS 서버는 `dns.yml`로 BIND를 설정한다. 예를 들어 도메인을 추가할 때는 `group_vars/dns.yml`에 한 줄을 넣고 DNS 서버에서 `dns.yml`을 실행하면 된다.
+
+| 구분 | server-vpn (10.10.1.77) | server-dns (10.10.2.16) |
+|---|---|---|
+| 대상 (inventory) | `inventory.ini` → `[vpn]` | `inventory-dns.ini` → `[dns]` |
+| 할 일 (playbook) | `site.yml` | `dns.yml` |
+| 설정 값 (vars) ← 평소에 고치는 파일 | `group_vars/vpn.yml` (팀원 목록, VPN 대역, 클라이언트 DNS 주소) | `group_vars/dns.yml` (도메인 레코드 목록) |
+| 설정 파일 틀 (templates) | `wg0.conf.j2` (서버), `client.conf.j2` (팀원) | `named.conf.j2` (BIND), `zone.j2` (`aim.internal` 영역) |
+| 결과물 | `/etc/wireguard/wg0.conf`, 팀원별 `.conf` | `/etc/named.conf`, `aim.internal` 영역 파일 |
+
+- 두 서버 모두 같은 저장소를 `~/aim-vpn-ansible`에 받아 둔다
+- inventory가 `localhost ansible_connection=local`이라 **각 서버는 자기 자신만** 설정한다 (다른 서버에 SSH로 들어가 바꾸지 않는다)
+- 어느 playbook을 실행하느냐로 역할이 갈린다
+
+```bash
+# server-vpn
+cd ~/aim-vpn-ansible && git pull && sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml
+# server-dns
+cd ~/aim-vpn-ansible && git pull && sudo ansible-playbook -i ansible/inventory-dns.ini ansible/dns.yml
+```
+(실행 전 미리보기: 명령 끝에 `--check --diff`)
+
+**Ansible 밖에서 관리하는 것** (직접 변경 + 문서 기록)
+
+| 대상 | 방법 | 기록 |
+|---|---|---|
+| 포트 없는 주소 (server-ci Nginx) | 서버에서 직접 수정 (Ansible 전환 예정) | 저장소 `nginx/`, `docs/internal-proxy.md` |
+| 보안 그룹 | NHN 콘솔 | `docs/security-groups.md` |
+| k8s (CoreDNS 전달, NodePort) | `kubectl` | `docs/internal-proxy.md`, `docs/validation.md` |
+
 ## 구성
 | 파일 | 역할 |
 |---|---|
