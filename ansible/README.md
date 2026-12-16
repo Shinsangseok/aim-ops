@@ -6,17 +6,17 @@
 - 셸 스크립트로 이미 발급한 사람은 **기존 키를 그대로 가져온다** (설정 파일 재전달 불필요)
 
 ## 한눈에 보기 (서버별로 쓰는 파일)
-> Ansible 설정은 하나의 Git 저장소에 있고, 서버마다 자기 역할에 맞는 playbook과 변수 파일만 실행한다. VPN 서버는 `site.yml`로 WireGuard를, DNS 서버는 `dns.yml`로 BIND를 설정한다. 예를 들어 도메인을 추가할 때는 `group_vars/dns.yml`에 한 줄을 넣고 DNS 서버에서 `dns.yml`을 실행하면 된다.
+> Ansible 설정은 하나의 Git 저장소에 있고, 서버마다 자기 역할에 맞는 playbook과 변수 파일만 실행한다. VPN 서버는 `site.yml`로 WireGuard를, DNS 서버는 `dns.yml`로 BIND를, CI 서버는 `proxy.yml`로 내부 도구 입구(Nginx)를 설정한다. 예를 들어 도메인을 추가할 때는 `group_vars/dns.yml`에 한 줄을 넣고 DNS 서버에서 `dns.yml`을 실행하면 된다.
 
-| 구분 | server-vpn (10.10.1.77) | server-dns (10.10.2.16) |
-|---|---|---|
-| 대상 (inventory) | `inventory.ini` → `[vpn]` | `inventory-dns.ini` → `[dns]` |
-| 할 일 (playbook) | `site.yml` | `dns.yml` |
-| 설정 값 (vars) ← 평소에 고치는 파일 | `group_vars/vpn.yml` (팀원 목록, VPN 대역, 클라이언트 DNS 주소) | `group_vars/dns.yml` (도메인 레코드 목록) |
-| 설정 파일 틀 (templates) | `wg0.conf.j2` (서버), `client.conf.j2` (팀원) | `named.conf.j2` (BIND), `zone.j2` (`aim.internal` 영역) |
-| 결과물 | `/etc/wireguard/wg0.conf`, 팀원별 `.conf` | `/etc/named.conf`, `aim.internal` 영역 파일 |
+| 구분 | server-vpn (10.10.1.77) | server-dns (10.10.2.16) | server-ci (10.10.2.12) |
+|---|---|---|---|
+| 대상 (inventory) | `inventory.ini` → `[vpn]` | `inventory-dns.ini` → `[dns]` | `inventory-ci.ini` → `[ci]` |
+| 할 일 (playbook) | `site.yml` | `dns.yml` | `proxy.yml` |
+| 평소에 고치는 파일 | `group_vars/vpn.yml` (팀원 목록, VPN 대역, 클라이언트 DNS 주소) | `group_vars/dns.yml` (도메인 레코드 목록) | 저장소 `nginx/aim-internal.conf` (도구별 server 블록) |
+| 설정 파일 틀 (templates) | `wg0.conf.j2` (서버), `client.conf.j2` (팀원) | `named.conf.j2` (BIND), `zone.j2` (`aim.internal` 영역) | 없음 (파일을 그대로 복사) |
+| 결과물 | `/etc/wireguard/wg0.conf`, 팀원별 `.conf` | `/etc/named.conf`, `aim.internal` 영역 파일 | `/etc/nginx/conf.d/aim-internal.conf` |
 
-- 두 서버 모두 같은 저장소를 `~/aim-vpn-ansible`에 받아 둔다
+- 세 서버 모두 같은 저장소를 `~/aim-vpn-ansible`에 받아 둔다
 - inventory가 `localhost ansible_connection=local`이라 **각 서버는 자기 자신만** 설정한다 (다른 서버에 SSH로 들어가 바꾸지 않는다)
 - 어느 playbook을 실행하느냐로 역할이 갈린다
 
@@ -25,6 +25,8 @@
 cd ~/aim-vpn-ansible && git pull && sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml
 # server-dns
 cd ~/aim-vpn-ansible && git pull && sudo ansible-playbook -i ansible/inventory-dns.ini ansible/dns.yml
+# server-ci
+cd ~/aim-vpn-ansible && git pull && sudo ansible-playbook -i ansible/inventory-ci.ini ansible/proxy.yml
 ```
 (실행 전 미리보기: 명령 끝에 `--check --diff`)
 
@@ -32,9 +34,9 @@ cd ~/aim-vpn-ansible && git pull && sudo ansible-playbook -i ansible/inventory-d
 
 | 대상 | 방법 | 기록 |
 |---|---|---|
-| 포트 없는 주소 (server-ci Nginx) | 서버에서 직접 수정 (Ansible 전환 예정) | 저장소 `nginx/`, `docs/internal-proxy.md` |
 | 보안 그룹 | NHN 콘솔 | `docs/security-groups.md` |
 | k8s (CoreDNS 전달, NodePort) | `kubectl` | `docs/internal-proxy.md`, `docs/validation.md` |
+| 팀원 `zot.conf` (server-ci Nginx, Zot 읽기 전용 입구) | 담당 팀원이 직접 | 저장소 `nginx/zot.conf` (사본) |
 
 ## 구성
 | 파일 | 역할 |
@@ -169,3 +171,53 @@ dig @127.0.0.1 naver.com +short            # 외부 이름 전달
 | 레코드 추가 후 조회 | 새 레코드 응답 |
 | 잘못된 IP 입력 | 실행 전 검사에서 중단 |
 | 외부 이름 전달 | 테스트 환경은 외부 DNS가 막혀 있어 미확인 → 실서버에서 확인 |
+
+---
+
+# 내부 도구 입구 (server-ci Nginx, `*.aim.internal` 포트 없는 주소)
+
+`http://gitea.aim.internal`처럼 포트 없이 들어오는 요청을 이름(Host)별로 각 도구에 넘기는 Nginx 설정을 Ansible로 관리한다. 배경·구조는 [docs/internal-proxy.md](../docs/internal-proxy.md).
+
+| 파일 | 역할 |
+|---|---|
+| `../nginx/aim-internal.conf` | **원본.** 도구(server 블록) 추가·수정은 이 파일만 고친다 |
+| `proxy.yml` | 원본을 서버에 복사 → `nginx -t` → 통과하면 reload |
+| `inventory-ci.ini` | 대상 서버 (server-ci 안에서 자기 자신에게 실행) |
+
+## 처음 한 번 (server-ci에서)
+```bash
+sudo dnf install -y ansible-core          # git은 이미 있음
+git clone https://github.com/Shinsangseok/aim-vpn.git ~/aim-vpn-ansible
+cd ~/aim-vpn-ansible
+sudo ansible-playbook -i ansible/inventory-ci.ini ansible/proxy.yml --check --diff   # 미리보기: 서버 파일과 같으면 changed=0
+```
+
+## 도구 추가·수정
+1. 저장소 `nginx/aim-internal.conf`에 server 블록을 추가·수정해 커밋 (`listen 10.10.2.12:80;` 필수)
+2. DNS 이름이 새로 필요하면 `group_vars/dns.yml`에 한 줄 → server-dns에서 `dns.yml`
+3. server-ci에서
+```bash
+cd ~/aim-vpn-ansible && git pull
+sudo ansible-playbook -i ansible/inventory-ci.ini ansible/proxy.yml --check --diff   # 바뀔 줄 확인
+sudo ansible-playbook -i ansible/inventory-ci.ini ansible/proxy.yml
+```
+
+## 동작
+- 파일이 같으면 아무것도 안 바꾼다 (`changed=0`, reload 없음)
+- 바뀌면 같은 폴더에 백업(`aim-internal.conf.<번호>.<시각>~`)을 남기고 교체 → `nginx -t`
+  - 통과: `nginx reload` (연결 끊김 없음)
+  - **실패: 원래 파일로 되돌리고 reload하지 않는다.** 지금 동작 중인 설정은 그대로이고 실행은 실패로 끝난다. 오류를 보고 원본을 고친다
+- 백업 파일은 `.conf`로 끝나지 않아 Nginx가 읽지 않는다
+
+## 주의
+- **서버에서 `aim-internal.conf`를 직접 고치지 않는다.** 다음 실행 때 저장소 내용으로 덮어쓴다
+- 팀원 `zot.conf`(Zot 읽기 전용 입구, IP·기본 서버)는 관리하지 않는다
+- k8s 도구(Grafana·Argo CD)의 worker IP·NodePort가 바뀌면 `upstream` 블록을 같이 고친다
+
+## 검증 (2026-12-16, 테스트 환경 ansible-core 2.22, 가짜 nginx -t)
+| 시나리오 | 결과 |
+|---|---|
+| 서버 파일과 원본이 같음 (`--check --diff`, 실제 실행) | `changed=0` |
+| 원본 수정 후 실행 | `changed=1`, 백업 생성, 내용 반영 |
+| 문법 오류 원본 | `nginx -t` 실패 → 이전 파일로 복구, reload 없음, 실행 실패 |
+| 파일이 없던 상태 + 문법 오류 | 새 파일 삭제, 실행 실패 |

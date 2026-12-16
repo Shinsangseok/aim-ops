@@ -1,0 +1,72 @@
+# 내부 도구 입구: server-ci Nginx (*.aim.internal 포트 없는 주소) - Rocky 9
+# 원본: 저장소 nginx/aim-internal.conf (사이트 추가·수정은 이 파일만 고친다)
+# 실행: sudo ansible-playbook -i ansible/inventory-ci.ini ansible/proxy.yml
+# 미리보기: 위 명령 끝에 --check --diff
+# 관리 범위: /etc/nginx/conf.d/aim-internal.conf 하나. 팀원 zot.conf는 건드리지 않는다
+- name: Internal tool proxy (server-ci Nginx)
+  hosts: ci
+  become: true
+  vars:
+    proxy_src: "{{ playbook_dir }}/../nginx/aim-internal.conf"
+    proxy_dest: /etc/nginx/conf.d/aim-internal.conf
+    proxy_manage_service: true   # false면 dnf·systemd 조작을 건너뜀 (테스트용)
+
+  tasks:
+    - name: nginx 설치 확인
+      ansible.builtin.dnf:
+        name: nginx
+        state: present
+      when: proxy_manage_service | bool
+
+    - name: 설정 교체 → 문법 검사 (실패하면 원래 파일로 되돌림)
+      block:
+        - name: aim-internal.conf 배포 (바뀌면 같은 폴더에 백업 aim-internal.conf.<시각>~)
+          ansible.builtin.copy:
+            src: "{{ proxy_src }}"
+            dest: "{{ proxy_dest }}"
+            owner: root
+            group: root
+            mode: "0644"
+            backup: true
+          register: proxy_conf
+          notify: reload nginx
+
+        - name: nginx 문법 검사 (nginx -t)
+          ansible.builtin.command: nginx -t
+          changed_when: false
+          when: proxy_conf.changed
+
+      rescue:
+        - name: 백업으로 되돌리기
+          ansible.builtin.copy:
+            src: "{{ proxy_conf.backup_file }}"
+            dest: "{{ proxy_dest }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0644"
+          when: proxy_conf.backup_file is defined
+
+        - name: 새로 만든 파일이었으면 삭제
+          ansible.builtin.file:
+            path: "{{ proxy_dest }}"
+            state: absent
+          when: proxy_conf.backup_file is not defined
+
+        - name: 중단 (nginx는 reload하지 않음 → 지금 동작 중인 설정 그대로)
+          ansible.builtin.fail:
+            msg: "nginx -t 실패. 파일을 원래대로 되돌렸고 reload하지 않았다. 위 오류를 보고 nginx/aim-internal.conf를 고친다"
+
+    - name: nginx 부팅 시 자동 시작 + 실행
+      ansible.builtin.systemd:
+        name: nginx
+        enabled: true
+        state: started
+      when: proxy_manage_service | bool
+
+  handlers:
+    - name: reload nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when: proxy_manage_service | bool
