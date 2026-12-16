@@ -32,6 +32,7 @@ VPN 사용자는 내부 서브넷 전체(10.10.1.0/24, 10.10.2.0/24, 10.10.3.0/2
 |---|---|---|---|---|
 | 수신 | UDP | 51820 | `0.0.0.0/0` | WireGuard (키 없는 접속에는 응답하지 않음) |
 | 수신 | TCP | 22 | `10.10.1.57/32` (Bastion 사설 IP) | 비상용 관리 SSH. 평소에는 VPN 연결 후 `ssh rocky@10.10.1.77` |
+| 수신 | TCP | 22 | `10.10.2.16/32` (server-dns) | **2026-12-16 추가.** Ansible 제어 노드 → server-vpn (`ansible/inventory-all.ini`) |
 | 송신 | 임의 | - | `0.0.0.0/0`, `::/0` | 기본 |
 
 ### sg-dns (server-dns `10.10.2.16`)
@@ -56,6 +57,7 @@ BIND 자체도 `allow-query { 10.10.0.0/16 }`으로 한 번 더 제한한다 (`g
 | 수신 | TCP | 3000 | 보안 그룹 `sg-vpn` | **2026-12-15 추가.** VPN 사용자 → Gitea 웹 |
 | 수신 | TCP | 2222 | 보안 그룹 `sg-vpn` | **2026-12-15 추가.** VPN 사용자 → Gitea SSH(git clone) |
 | 수신 | TCP | 22 | 보안 그룹 `sg-bastion` | 관리 SSH |
+| 수신 | TCP | 22 | `10.10.2.16/32` (server-dns) | **2026-12-16 추가.** Ansible 제어 노드 → server-ci (`ansible/inventory-all.ini`) |
 | 수신 | TCP | 3000, 2222, 5000, 9100 | `10.10.3.0/24` | k8s → Gitea(웹·SSH), 5000, node exporter |
 | 송신 | 임의 | - | `0.0.0.0/0`, `::/0` | 기본 |
 
@@ -85,4 +87,5 @@ Jenkins(8080)는 12-15 오후 포트를 공개해 VPN에서 접속된다 (V17). 
 | 2026-12-15 | sg-bastion, sg-ci, sg-dns, sg-k8s, sg-k8s-worker, sg-lb, sg-nfs-server, sg-obj | `임의 ← sg-vpn` 추가 (VPN 내부 전체 접근, 팀 요청) |
 | 2026-12-15 | sg-k8s-worker | `TCP 32618 ← sg-ci` 추가 (Grafana 테스트 NodePort, server-ci Nginx → worker). 정식 입구 결정 후 정리 |
 | 2026-12-16 | sg-k8s-worker | `TCP 32619 ← sg-ci` 추가 (Argo CD 테스트 NodePort, server-ci Nginx → worker). 정식 입구 결정 후 정리 |
+| 2026-12-16 | sg-ci, sg-vpn | `TCP 22 ← 10.10.2.16/32` 추가 (Ansible 제어 노드 server-dns → SSH) |
 | 2026-12-15 | cnc-wp-dns-sg | 삭제 (검증 VM dns-01 삭제 후 미사용, 원격 참조 없음 확인) |

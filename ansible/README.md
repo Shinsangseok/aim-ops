@@ -30,6 +30,22 @@ cd ~/aim-vpn-ansible && git pull && sudo ansible-playbook -i ansible/inventory-c
 ```
 (실행 전 미리보기: 명령 끝에 `--check --diff`)
 
+### 제어 노드 방식 (server-dns에서 SSH로 전체 관리, 2026-12-16 추가)
+위처럼 서버마다 저장소를 받아 자기 자신에게 실행하는 대신, **server-dns 한 대**에서 `inventory-all.ini`로 다른 서버에 SSH 접속해 설정한다. 플레이북은 그대로이고 인벤토리만 다르다.
+- 제어 노드가 server-dns인 이유: 공인 IP가 없는 내부 서버, 이미 저장소·Ansible이 있음. Bastion·server-vpn은 인터넷에 열려 있어 모든 서버에 sudo 가능한 키를 두지 않는다. Windows PC는 제어 노드가 될 수 없다
+- 준비: server-dns에 전용 키 `/home/rocky/.ssh/aim-ansible`(ed25519) → 공개 키를 server-ci·server-vpn의 `rocky` `authorized_keys`에 추가 → `sg-ci`·`sg-vpn`에 `TCP 22 ← 10.10.2.16/32`
+- **sudo 없이 실행한다** (`sudo`로 실행하면 root로 SSH 접속을 시도해 실패)
+```bash
+# server-dns
+cd ~/aim-vpn-ansible && git pull
+ansible -i ansible/inventory-all.ini all -m ping                                   # 연결 확인
+ansible-playbook -i ansible/inventory-all.ini ansible/proxy.yml --check --diff      # server-ci
+ansible-playbook -i ansible/inventory-all.ini ansible/site.yml  --check --diff      # server-vpn
+ansible-playbook -i ansible/inventory-all.ini ansible/dns.yml   --check --diff      # server-dns
+```
+- 기존 서버별 인벤토리와 각 서버의 `~/aim-vpn-ansible`은 당분간 그대로 둔다 (비상용)
+- 키를 없애려면 각 서버 `authorized_keys`에서 `ansible@server-dns` 줄을 지우고 보안 그룹 규칙을 삭제한다
+
 **Ansible 밖에서 관리하는 것** (직접 변경 + 문서 기록)
 
 | 대상 | 방법 | 기록 |
