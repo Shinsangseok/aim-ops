@@ -45,6 +45,15 @@
 - [ ] Argo CD 정식 입구 결정 (Grafana와 함께, k8s 담당자)
 - [ ] (보류) Zot 레지스트리 주소를 이름으로 (`docs/internal-proxy.md` 다음 단계 참고)
 
+## Ansible 제어 노드 전환 (2026-12-16, 완료)
+- 결정: 서버마다 저장소를 받아 자기 자신에게 실행하던 방식 → **server-dns 한 대**에서 SSH로 server-vpn·server-dns·server-ci를 관리 (`ansible/inventory-all.ini`, 커밋 bfc9aa9). 이유: 공인 IP 없는 내부 서버, 이미 저장소·Ansible 있음. Bastion·server-vpn은 인터넷에 열려 있어 제외
+- [x] server-dns 전용 키 `~/.ssh/aim-ansible`(ed25519) → server-ci·server-vpn `authorized_keys` 등록 (백업 `authorized_keys.bak-20261216`)
+- [x] `sg-ci`·`sg-vpn`에 `TCP 22 ← 10.10.2.16/32` (`docs/security-groups.md`)
+- [x] server-ci에 ansible-core 설치(로컬 실행 비상용), Nginx 설정 백업 `/root/aim-internal.conf.bak-20261216`
+- [x] 3대 `ping` → `pong`, `proxy.yml` 실제 실행 `changed=0` (V23), `site.yml`·`dns.yml --check` 모두 `changed=0` (V24)
+- [ ] 기존 서버별 `~/aim-vpn-ansible`(server-vpn)·서버별 인벤토리는 당분간 비상용으로 유지 → 정리 시점 결정
+- 실행은 server-dns에서 **sudo 없이** (`ansible-playbook -i ansible/inventory-all.ini ansible/<플레이북>.yml`)
+
 ## Infra DNS 결정 (2026-12-15)
 - dns-labs 저장소에서 CoreDNS로 Infra DNS를 검증했으나, CoreDNS의 강점은 k8s 안이므로 **Infra DNS는 BIND9(server-dns)**, k8s는 기본 CoreDNS + `aim.internal` 조건부 전달로 결정
 - dns-labs에서 옮기지 않은 기능: `*.apps` 와일드카드(Ingress), 역방향 PTR, Prometheus 메트릭, 질의 로그 → 아래 "남은 작업"
@@ -92,7 +101,7 @@
 - [ ] dns-labs README에 "Infra DNS는 BIND9로 이전" 기록 (커밋 여부 확인)
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
-- [ ] 저장소 private 전환 (오늘 작업 후) + server-vpn·server-dns에 읽기 전용 Deploy key
+- [ ] 저장소 private 전환 + 읽기 전용 Deploy key (12-16 제어 노드 전환 후에는 server-dns 한 곳만 있으면 됨)
 - [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http)
 - [x] 팀원 피어 발급 및 1:1 전달 (12-15)
 - [ ] VPN 클라이언트끼리 통신 차단(nftables), 필요 시 사용자별 접근 제한

@@ -200,7 +200,7 @@ Gitea 실시간 알림(`/-/ws`)은 WebSocket이다. 처음 gitea 블록에 `Upgr
 - [ ] Argo CD 정식 입구 결정 (k8s 담당자): Grafana와 함께 내부 전용 Envoy Gateway로 옮길지 결정
 - [ ] (보류) Zot 레지스트리 주소를 이름으로: 이름 입구에서 push 허용 + Jenkinsfile `REGISTRY` + `aim-deploy` 매니페스트 이미지 주소 + 노드 containerd를 **같은 날 함께** 바꿔야 함 (매니페스트만 옛 주소면 배포 태그 갱신이 조용히 멈춤). 담당자 일정 맞춰 진행
 - [ ] k8s에서 이름(80번)으로 쓰려면 sg-ci `TCP 80 ← 10.10.3.0/24`
-- [ ] nginx 설정을 Ansible로 관리 (지금은 저장소 `nginx/`에 사본만)
+- [x] nginx 설정을 Ansible로 관리 (12-16): 원본 저장소 `nginx/aim-internal.conf`, server-dns(제어 노드)에서 `ansible-playbook -i ansible/inventory-all.ini ansible/proxy.yml` → 서버 파일과 같아 `changed=0` (V23). 실행 전 백업 `/root/aim-internal.conf.bak-20261216`. **이제 server-ci에서 파일을 직접 고치지 않는다**
 
 ## 근거
 
