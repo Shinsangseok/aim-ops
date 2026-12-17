@@ -32,7 +32,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: backup
-              image: mysql:8.4          # mysql StatefulSet과 같은 이미지로 맞춤
+              image: 10.10.2.12:5000/aim/database:jenkins-2   # mysql StatefulSet과 같은 이미지(Zot, mysql:8.4 기반)
               env:
                 - name: MYSQL_PWD       # 명령줄에 비밀번호가 안 보이게
                   valueFrom:
