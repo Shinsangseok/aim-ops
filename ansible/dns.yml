@@ -56,6 +56,19 @@
         validate: named-checkzone {{ dns_zone }} %s
       notify: reload named
 
+    - name: split DNS 존 파일 (dns_override_zones)
+      ansible.builtin.template:
+        src: override-zone.j2
+        dest: "{{ named_dir }}/override-{{ item.name }}.zone"
+        owner: root
+        group: "{{ named_group }}"
+        mode: "0640"
+        validate: named-checkzone {{ item.name }} %s
+      loop: "{{ dns_override_zones | default([]) }}"
+      loop_control:
+        label: "{{ item.name }} → {{ item.ip }}"
+      notify: reload named
+
     - name: 방화벽(firewalld)이 켜져 있으면 DNS 허용
       ansible.builtin.shell: |
         systemctl is-active -q firewalld || exit 0

@@ -1,0 +1,88 @@
+# 공개 입구 server-lb Nginx: 관리자 화면·API를 VPN 출발지만 허용 (docs/admin-access.md) - Rocky 9
+# 실행(server-dns): ansible-playbook -i ansible/inventory-all.ini ansible/lb.yml
+# 미리보기: 위 명령 끝에 --check --diff
+# 관리 범위: conf.d/aim-admin-guard.conf 추가 + duckdns 블록에 if 한 줄. 나머지 server-lb 설정은 건드리지 않는다
+- name: Public entry guard (server-lb Nginx)
+  hosts: lb
+  become: true
+  vars:
+    guard_src: "{{ playbook_dir }}/../server-lb/aim-admin-guard.conf"
+    lb_conf_dir: /etc/nginx/conf.d
+    guard_dest: "{{ lb_conf_dir }}/aim-admin-guard.conf"
+    guard_host: aimw.duckdns.org
+    guard_line: "    if ($aim_admin_block) { return 404; }"
+    lb_manage_service: true   # false면 nginx -t·reload를 건너뜀 (테스트용)
+    lb_nginx_test: nginx -t
+
+  tasks:
+    - name: duckdns 블록 파일 찾기 ($host != {{ guard_host }} 줄이 있는 파일)
+      ansible.builtin.shell: grep -l -F '$host != {{ guard_host }}' {{ lb_conf_dir }}/*.conf
+      register: site_files
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: 파일이 정확히 하나인지 확인
+      ansible.builtin.assert:
+        that: site_files.stdout_lines | length == 1
+        fail_msg: "대상 파일이 {{ site_files.stdout_lines | length }}개: {{ site_files.stdout_lines }}. 중단 (아무것도 바꾸지 않음)"
+
+    - name: 추가 → 문법 검사 (실패하면 원래대로)
+      block:
+        - name: aim-admin-guard.conf 배치
+          ansible.builtin.copy:
+            src: "{{ guard_src }}"
+            dest: "{{ guard_dest }}"
+            owner: root
+            group: root
+            mode: "0644"
+            backup: true
+          register: guard_conf
+          notify: reload nginx
+
+        - name: duckdns 블록에 if 한 줄 (Host 검사 줄 바로 위, 바뀌면 같은 폴더에 백업 <파일>.<시각>~)
+          ansible.builtin.lineinfile:
+            path: "{{ site_files.stdout_lines[0] }}"
+            line: "{{ guard_line }}"
+            insertbefore: '\$host != {{ guard_host | regex_escape }}'
+            firstmatch: true
+            backup: true
+          register: site_conf
+          notify: reload nginx
+
+        - name: nginx 문법 검사 (nginx -t)
+          ansible.builtin.command: "{{ lb_nginx_test }}"
+          changed_when: false
+          when: (guard_conf.changed or site_conf.changed) and lb_manage_service | bool
+
+      rescue:
+        - name: 사이트 파일 되돌리기
+          ansible.builtin.copy:
+            src: "{{ site_conf.backup }}"
+            dest: "{{ site_files.stdout_lines[0] }}"
+            remote_src: true
+          when: site_conf.backup is defined and site_conf.backup | length > 0
+
+        - name: guard 파일 되돌리기 (새로 만든 것이면 삭제)
+          ansible.builtin.file:
+            path: "{{ guard_dest }}"
+            state: absent
+          when: guard_conf.backup_file is not defined
+
+        - name: guard 파일 백업으로 복구
+          ansible.builtin.copy:
+            src: "{{ guard_conf.backup_file }}"
+            dest: "{{ guard_dest }}"
+            remote_src: true
+          when: guard_conf.backup_file is defined
+
+        - name: 중단 (reload하지 않음 → 지금 동작 중인 설정 그대로)
+          ansible.builtin.fail:
+            msg: "nginx -t 실패. 파일을 원래대로 되돌렸고 reload하지 않았다"
+
+  handlers:
+    - name: reload nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when: lb_manage_service | bool

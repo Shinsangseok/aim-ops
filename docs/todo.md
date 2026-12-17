@@ -45,15 +45,13 @@
 - [ ] Argo CD 정식 입구 결정 (Grafana와 함께, k8s 담당자)
 - [ ] (보류) Zot 레지스트리 주소를 이름으로 (`docs/internal-proxy.md` 다음 단계 참고)
 
-## 관리자 페이지 VPN 전용 (2026-12-17 결정, 방식 변경)
-- 주소는 공개와 같은 `https://aimw.duckdns.org/admin`. VPN(내부 DNS → server-lb 사설 IP) + `aim-admin`일 때만 허용. 상세 `docs/admin-access.md`
-- 이전 방식 `admin.aim.internal`(07e18a0)은 대체됨
-- [x] server-lb Host 처리 확인 (12-17)
-- [ ] 적용 전 확인 8개 (`docs/admin-access.md`)
-- [ ] server-dns: `aimw.duckdns.org` 존 (→ 10.10.1.52)
-- [ ] server-lb: `/admin`, `/api/admin/` 출발지 `10.10.1.77`만
-- [ ] 프론트 PR #5: 31402d4 되돌림 후 병합
-- [ ] 이전 방식 정리: `admin-vpn-route` 삭제, server-ci 블록·`admin` 레코드 삭제
+## 관리자 페이지 VPN 전용 (2026-12-17, split DNS)
+- 주소 `https://aimw.duckdns.org/admin`, VPN + `aim-admin`만. 절차 `docs/admin-access.md`
+- [x] 사전 확인: 공개 출발지 공인 IP, VPN 출발지 10.10.1.77
+- [ ] A. server-lb `/admin`, `/api/admin/` 차단 (10.10.1.77만, `ansible/lb.yml`). 준비: 키 등록, sg-lb 22 ← 10.10.2.16/32
+- [ ] B. server-dns `aimw.duckdns.org` → 10.10.1.52 (`dns.yml`)
+- [ ] C. 프론트 PR #5에 1217b 반영 후 병합
+- [ ] D. 이전 방식(admin.aim.internal, `admin-vpn-route`) 정리
 - [ ] Keycloak 때 백엔드 `/api/admin/` `aim-admin` 검사
 
 ## Ansible 제어 노드 전환 (2026-12-16, 완료)

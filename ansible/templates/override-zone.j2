@@ -1,0 +1,7 @@
+; Ansible이 관리하는 파일: group_vars/dns.yml의 dns_override_zones를 고친 뒤 플레이북 실행
+$TTL 300
+@   IN SOA ns1.{{ dns_zone }}. admin.{{ dns_zone }}. (
+        {{ (item | to_json | hash('md5'))[:7] | int(base=16) }} ; serial
+        3600 600 604800 300 )
+    IN NS ns1.{{ dns_zone }}.
+@   IN A {{ item.ip }}

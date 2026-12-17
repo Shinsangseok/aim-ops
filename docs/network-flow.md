@@ -24,17 +24,17 @@ PC <------------------- server-vpn <------------------ "10.10.2.12"
 PC --(WireGuard 통로)--> server-vpn --(포워딩+NAT)--> server-ci Nginx --> Jenkins
 ```
 
-## 단계별 (VPN 주소는 예시로 10.8.0.5)
+## 단계별 (VPN 주소는 예시로 10.99.0.5)
 
 패킷 주소가 바뀌는 모습:
 
 | 구간 | 보내는 사람 → 받는 사람 |
 |---|---|
-| PC 안 | 10.8.0.5 → 10.10.2.16 |
+| PC 안 | 10.99.0.5 → 10.10.2.16 |
 | 인터넷 (암호화 봉투 겉면) | PC 공인 IP → 133.186.212.108 (server-vpn) |
 | server-vpn에서 연 뒤, NAT 후 | 10.10.1.77 → 10.10.2.16 |
 | server-dns 답장 | 10.10.2.16 → 10.10.1.77 |
-| server-vpn이 되돌린 뒤 | 10.10.2.16 → 10.8.0.5 (다시 봉투에 넣어 PC로) |
+| server-vpn이 되돌린 뒤 | 10.10.2.16 → 10.99.0.5 (다시 봉투에 넣어 PC로) |
 
 1. **PC: 질문 만들기**
    WireGuard 설정의 `DNS = 10.10.2.16`을 보고 "jenkins.aim.internal 어디?"를 server-dns로 보낸다.
@@ -56,7 +56,7 @@ PC --(WireGuard 통로)--> server-vpn --(포워딩+NAT)--> server-ci Nginx --> J
    확인: `sysctl net.ipv4.ip_forward`
 
 5. **server-vpn: 보낸 사람 바꾸기 (NAT)**
-   출발지를 VPN 주소(10.8.x)에서 10.10.1.77로 바꾼다. 원래 누구였는지 기억해 둔다.
+   출발지를 VPN 주소(10.99.0.x)에서 10.10.1.77로 바꾼다. 원래 누구였는지 기억해 둔다.
    확인: `sudo grep -i PostUp /etc/wireguard/wg0.conf`
 
 6. **NHN VPC: 배달 (라우팅 테이블)**
@@ -143,7 +143,7 @@ WireGuard만 있으면 server-vpn 자신과만 통신된다. 뒤 서버로 가�
 
 - "우리 WireGuard 설정이 Split Tunnel이야 Full Tunnel이야? 차이와 장단점은?"
 - "server-vpn wg0.conf의 PostUp/PostDown 줄을 한 줄씩 설명해줘"
-- "NAT 없이 VPC 라우팅 테이블에 10.8.0.0/24 → server-vpn을 추가하면 뭐가 달라져?"
+- "NAT 없이 VPC 라우팅 테이블에 10.99.0.0/24 → server-vpn을 추가하면 뭐가 달라져?"
 - "보안 그룹과 Network ACL 차이는? 우리는 어디서 막고 있어?"
 - "public 서브넷과 private 서브넷 차이, private 서버는 인터넷에 어떻게 나가?"
 - "DNS 질의가 실패하면 어디부터 확인해야 해? (dig, Resolve-DnsName, BIND 로그)"

@@ -42,6 +42,7 @@ ansible -i ansible/inventory-all.ini all -m ping                                
 ansible-playbook -i ansible/inventory-all.ini ansible/proxy.yml --check --diff      # server-ci
 ansible-playbook -i ansible/inventory-all.ini ansible/site.yml  --check --diff      # server-vpn
 ansible-playbook -i ansible/inventory-all.ini ansible/dns.yml   --check --diff      # server-dns
+ansible-playbook -i ansible/inventory-all.ini ansible/lb.yml    --check --diff      # server-lb (관리자 페이지 차단, docs/admin-access.md)
 ```
 - 기존 서버별 인벤토리와 각 서버의 `~/aim-vpn-ansible`은 당분간 그대로 둔다 (비상용)
 - 키를 없애려면 각 서버 `authorized_keys`에서 `ansible@server-dns` 줄을 지우고 보안 그룹 규칙을 삭제한다

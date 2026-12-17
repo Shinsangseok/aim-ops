@@ -37,6 +37,15 @@ zone "{{ dns_zone }}" IN {
     file "{{ dns_zone }}.zone";
     allow-update { none; };
 };
+{% for z in dns_override_zones | default([]) %}
+
+// split DNS: VPN 사용자에게 {{ z.name }} → {{ z.ip }} (group_vars/dns.yml)
+zone "{{ z.name }}" IN {
+    type primary;
+    file "override-{{ z.name }}.zone";
+    allow-update { none; };
+};
+{% endfor %}
 {% for inc in named_includes %}
 include "{{ inc }}";
 {% endfor %}
