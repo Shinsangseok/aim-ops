@@ -48,10 +48,10 @@
 ## 관리자 페이지 VPN 전용 (2026-12-17, split DNS)
 - 주소 `https://aimw.duckdns.org/admin`, VPN + `aim-admin`만. 절차 `docs/admin-access.md`
 - [x] 사전 확인: 공개 출발지 공인 IP, VPN 출발지 10.10.1.77
-- [ ] A. server-lb `/admin`, `/api/admin/` 차단 (10.10.1.77만, `ansible/lb.yml`). 준비: 키 등록, sg-lb 22 ← 10.10.2.16/32
-- [ ] B. server-dns `aimw.duckdns.org` → 10.10.1.52 (`dns.yml`)
-- [ ] C. 프론트 PR #5에 1217b 반영 후 병합
-- [ ] D. 이전 방식(admin.aim.internal, `admin-vpn-route`) 정리
+- [x] A. server-lb `/admin`, `/api/admin/` 차단 (10.10.1.77만, `ansible/lb.yml`). 준비: 키 등록, sg-lb 22 ← 10.10.2.16/32 (12-17 완료)
+- [x] B. server-dns `aimw.duckdns.org` → 10.10.1.52 (`dns.yml`)
+- [x] C. 프론트 PR #5에 1217b 반영 후 병합
+- [x] D. 이전 방식(admin.aim.internal, `admin-vpn-route`) 정리 (12-17 완료)
 - [ ] Keycloak 때 백엔드 `/api/admin/` `aim-admin` 검사
 
 ## Ansible 제어 노드 전환 (2026-12-16, 완료)
