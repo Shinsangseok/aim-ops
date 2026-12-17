@@ -1,0 +1,45 @@
+# 공개 주소 /keycloak → Keycloak(security/keycloak:8443 HTTPS) (2026-12-17)
+# Gateway https 리스너가 security 네임스페이스 라우트를 허용하므로 security에 둔다 (ReferenceGrant 불필요)
+# Argo CD(aim-keycloak) 관리 밖. 수동 apply, 원본은 이 파일 (docs/keycloak.md)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: keycloak-route
+  namespace: security
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cnc-wearpoint-gateway
+      namespace: cnc-wearpoint
+      sectionName: https
+  hostnames:
+    - aimw.duckdns.org
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /keycloak
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: keycloak
+          port: 8443
+---
+# Envoy → Keycloak 구간 HTTPS. Keycloak 인증서를 keycloak-ca(ca.crt)로 검증
+apiVersion: gateway.networking.k8s.io/v1   # CRD에 v1이 없으면 v1alpha3
+kind: BackendTLSPolicy
+metadata:
+  name: keycloak-backend-tls
+  namespace: security
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: keycloak
+  validation:
+    caCertificateRefs:
+      - group: ""
+        kind: ConfigMap
+        name: keycloak-ca
+    hostname: keycloak.security.svc.cluster.local

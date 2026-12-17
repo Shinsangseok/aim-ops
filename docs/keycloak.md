@@ -34,5 +34,17 @@ VPN 켬: server-dns → 10.10.1.52 → server-lb (출발지 10.10.1.77) → /key
 - VPN 끔: `/keycloak/realms/aim/.well-known/openid-configuration` 200, `/keycloak/admin/`·`/keycloak/realms/master`(슬래시 유무 모두) 404, `/login` 200(프론트)
 - VPN 켬: `/keycloak/admin/` 관리 콘솔 열림
 
+## 공개 경로 연결 (12-17 확인: 없음)
+`/keycloak/realms/aim` 이 프론트 index.html(200)을 돌려줌 → `/keycloak` 으로 가는 HTTPRoute가 없어 기존 프론트 라우트(`/`)가 받는다.
+
+만든 것 (`k8s/keycloak-route.yaml`, 수동 apply)
+| 리소스 | 위치 | 역할 |
+|---|---|---|
+| HTTPRoute `keycloak-route` | security | `aimw.duckdns.org` + `/keycloak` → `keycloak:8443` (Gateway https 리스너가 security 허용) |
+| BackendTLSPolicy `keycloak-backend-tls` | security | Envoy → Keycloak HTTPS, `keycloak-ca`로 인증서 검증 |
+
+- 담당: 사용자(백엔드·프론트 연결 담당). Keycloak 담당에게는 이 두 이름을 우리가 관리한다고 공유.
+- Argo CD `aim-keycloak`은 수동 sync·자동 prune 없음. 추적 표시 없는 리소스는 건드리지 않는다.
+
 ## keycloak.aim.internal 을 쓰지 않은 이유
 관리 콘솔은 브라우저 암호화 기능(Web Crypto) 때문에 HTTPS에서만 동작한다. `*.aim.internal`은 아직 HTTP라 콘솔이 빈 화면이 된다.
