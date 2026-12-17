@@ -1,0 +1,29 @@
+# 관리자 페이지 VPN 입구 (2026-12-17). 기존 Gateway의 http(80) listener에만 붙인다
+# hostnames로 admin.aim.internal 요청만 받는다. 공개 라우트(cnc-wearpoint-route)는 건드리지 않음
+# 공개 요청은 server-lb → https(443) listener(hostname aimw.duckdns.org)로만 들어오므로 여기에 닿지 않는다
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: admin-vpn-route
+  namespace: cnc-wearpoint
+  annotations:
+    description: "server-ci nginx -> admin.aim.internal (VPN only, 2026-12-17)"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cnc-wearpoint-gateway
+      namespace: cnc-wearpoint
+      sectionName: http
+  hostnames:
+    - admin.aim.internal
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: frontend
+          port: 80

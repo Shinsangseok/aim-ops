@@ -45,6 +45,15 @@
 - [ ] Argo CD 정식 입구 결정 (Grafana와 함께, k8s 담당자)
 - [ ] (보류) Zot 레지스트리 주소를 이름으로 (`docs/internal-proxy.md` 다음 단계 참고)
 
+## 관리자 페이지 VPN 전용 (2026-12-17 결정)
+- 공개 `aimw.duckdns.org/admin`은 프론트 nginx에서 404, VPN `http://admin.aim.internal/admin`만 허용. 절차 `docs/internal-proxy.md` "관리자 페이지 연결". 근거 같은 문서 "왜 VPN 전용인가"
+- [x] 프론트 nginx Host 검사, 헤더 버튼 주소 (vanilla-3tier-arch 31402d4, 병합·배포 대기)
+- [x] server-lb Host 처리 확인 (12-17): 기본 블록 444, duckdns 블록 Host 검사 → 수정 불필요
+- [ ] k8s 담당자 허락 → HTTPRoute `admin-vpn-route` 추가 (기존 Envoy Gateway, NodePort 31302)
+- [ ] `sg-k8s-worker`: `TCP 31302 ← sg-ci` (없으면)
+- [ ] server-dns에서 `proxy.yml`, `dns.yml` 실행 → PC(VPN) `200`, 공개 `404` 확인
+- [ ] Keycloak 연동 때 관리자 API도 `aim-admin` + VPN 출발지로 제한
+
 ## Ansible 제어 노드 전환 (2026-12-16, 완료)
 - 결정: 서버마다 저장소를 받아 자기 자신에게 실행하던 방식 → **server-dns 한 대**에서 SSH로 server-vpn·server-dns·server-ci를 관리 (`ansible/inventory-all.ini`, 커밋 bfc9aa9). 이유: 공인 IP 없는 내부 서버, 이미 저장소·Ansible 있음. Bastion·server-vpn은 인터넷에 열려 있어 제외
 - [x] server-dns 전용 키 `~/.ssh/aim-ansible`(ed25519) → server-ci·server-vpn `authorized_keys` 등록 (백업 `authorized_keys.bak-20261216`)
