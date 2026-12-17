@@ -28,6 +28,23 @@ NAT(Network Address Translation)는 패킷의 주소를 바꿔 쓰는 기술이�
 - VPN 켬: 내부 DNS가 aimw.duckdns.org → 10.10.1.52 → 사설망으로 server-lb, 출발지 10.10.1.77 → 허용
 - 역할: 길 나누기 server-dns / 막고 열기 server-lb Nginx / 관리자 구분 Keycloak
 
+## 왜 사람이 SSH로 들어가 Ansible을 직접 실행하나?
+- 서버 4대, 관리자 1명. AWX나 CI 자동 실행은 설치·유지 비용이 관리 대상보다 크다.
+- 적용 전 `--check --diff`로 바뀔 내용을 사람이 확인한다. 자동 적용보다 실수가 적다.
+- 안전장치: 키는 server-dns 출발지만 허용(`from=`), 보안그룹 22번도 server-dns만, 실행 기록은 `~/ansible.log`와 Git 커밋.
+- 다음 단계: 규모가 커지면 Jenkins 연동(커밋 → check → 승인 → 적용).
+
+## Terraform도 있는데 왜 Ansible인가?
+| | Terraform | Ansible |
+|---|---|---|
+| 하는 일 | 서버·네트워크 만들기 (VM, 보안그룹, VPC) | 만든 서버 안 설정 (Nginx, DNS, WireGuard) |
+| 비유 | 집 짓기 | 가구 배치 |
+
+- 우리가 바꾸는 건 서버 안 설정 파일(BIND9 존, Nginx conf, WireGuard) → Ansible 영역.
+- 서버는 NHN 콘솔에서 이미 만들어져 있었다. Terraform으로 가져오려면 기존 자원을 하나씩 import해야 해서 위험하고 이득이 작다.
+- Ansible은 에이전트 없이 SSH만 있으면 된다. 기존 서버에 추가만 하기 좋다.
+- 실무에서는 함께 쓴다(Terraform으로 만들고 Ansible로 설정). 서버를 새로 만들 일이 생기면 그때 Terraform 추가.
+
 ## 개념 한 줄
 - DNS는 주소 안내, Nginx는 실제 배달(리버스 프록시).
 - 리버스 프록시는 서버 쪽을 대신(서버를 숨김), 포워드 프록시는 클라이언트 쪽을 대신(사용자를 숨김).
