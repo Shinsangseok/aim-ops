@@ -264,6 +264,8 @@ Gitea 실시간 알림(`/-/ws`)은 WebSocket이다. 처음 gitea 블록에 `Upgr
 
 ## 관리자 페이지 연결 (2026-12-17, VPN 전용)
 
+> **대체됨 (12-17)**: 주소를 공개와 같은 `aimw.duckdns.org/admin`으로 쓰기로 해서 `docs/admin-access.md` 방식으로 바꾼다. 아래는 기록용, 정리 절차도 그 문서에 있다.
+
 결정: 관리자 페이지(`/admin`)는 VPN에서만 연다. 공개 주소 `https://aimw.duckdns.org/admin`은 프론트 `nginx.conf`가 404로 막고(vanilla-3tier-arch 31402d4), VPN 주소 `http://admin.aim.internal/admin`만 연다. 새 NodePort 대신 **기존 Envoy Gateway 입구**를 쓴다.
 
 ```
