@@ -31,7 +31,7 @@ VPN 켬: server-dns → 10.10.1.52 → server-lb (출발지 10.10.1.77) → /key
 2. DNS·server-ci 변경 없음. 관리 콘솔은 split DNS로 VPN에서 이미 열린다.
 
 확인 (Keycloak 변경 후)
-- VPN 끔: `/keycloak/realms/aim/.well-known/openid-configuration` 200, `/keycloak/admin/`·`/keycloak/realms/master/` 404, `/login` 200(프론트)
+- VPN 끔: `/keycloak/realms/aim/.well-known/openid-configuration` 200, `/keycloak/admin/`·`/keycloak/realms/master`(슬래시 유무 모두) 404, `/login` 200(프론트)
 - VPN 켬: `/keycloak/admin/` 관리 콘솔 열림
 
 ## keycloak.aim.internal 을 쓰지 않은 이유
