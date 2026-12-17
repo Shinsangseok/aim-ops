@@ -24,7 +24,17 @@ PC <------------------- server-vpn <------------------ "10.10.2.12"
 PC --(WireGuard 통로)--> server-vpn --(포워딩+NAT)--> server-ci Nginx --> Jenkins
 ```
 
-## 단계별
+## 단계별 (VPN 주소는 예시로 10.8.0.5)
+
+패킷 주소가 바뀌는 모습:
+
+| 구간 | 보내는 사람 → 받는 사람 |
+|---|---|
+| PC 안 | 10.8.0.5 → 10.10.2.16 |
+| 인터넷 (암호화 봉투 겉면) | PC 공인 IP → 133.186.212.108 (server-vpn) |
+| server-vpn에서 연 뒤, NAT 후 | 10.10.1.77 → 10.10.2.16 |
+| server-dns 답장 | 10.10.2.16 → 10.10.1.77 |
+| server-vpn이 되돌린 뒤 | 10.10.2.16 → 10.8.0.5 (다시 봉투에 넣어 PC로) |
 
 1. **PC: 질문 만들기**
    WireGuard 설정의 `DNS = 10.10.2.16`을 보고 "jenkins.aim.internal 어디?"를 server-dns로 보낸다.
@@ -37,6 +47,7 @@ PC --(WireGuard 통로)--> server-vpn --(포워딩+NAT)--> server-ci Nginx --> J
    확인: `PS> Find-NetRoute -RemoteIPAddress 10.10.2.16`
 
 3. **server-vpn: 봉투 열기 (WireGuard, wg0)**
+   WireGuard는 양쪽에 하나씩: PC 앱이 잠그고, server-vpn의 wg0가 연다. 돌아올 땐 반대.
    wg0는 WireGuard가 만든 가상 네트워크 카드. 등록된 키의 PC가 보낸 봉투만 연다.
    확인: `sudo wg show`, `ip addr show wg0`
 
@@ -49,8 +60,22 @@ PC --(WireGuard 통로)--> server-vpn --(포워딩+NAT)--> server-ci Nginx --> J
    확인: `sudo grep -i PostUp /etc/wireguard/wg0.conf`
 
 6. **NHN VPC: 배달 (라우팅 테이블)**
-   server-vpn은 eth0(VPC에 꽂힌 랜카드)으로 내보내기만 한다.
-   NHN 라우터가 라우팅 테이블을 본다.
+   server-vpn은 eth0(VPC에 꽂힌 랜선 구멍)으로 내보내기만 한다. 건너편은 NHN 가상 라우터(서브넷 게이트웨이, 예: 10.10.1.1).
+   "어디로 보낼지"를 따로 설정하지 않는다. 목적지는 PC가 DNS 답을 받아 패킷에 이미 적어 두었다.
+
+   라우팅 표는 두 군데:
+
+   | 어디 | 내용 | 누가 |
+   |---|---|---|
+   | server-vpn 리눅스 | 모르는 곳은 eth0 건너편 10.10.1.1로 (`default via 10.10.1.1 dev eth0`) | 서버 생성 시 자동 |
+   | NHN VPC 라우팅 테이블 | 아래 표 | VPC 생성 시 자동 |
+
+   우리 VPC의 라우팅 테이블:
+   - cnc-wp-public-rt: igw-main 연결. 공인 IP 서버(server-vpn, server-lb, 10.10.1.x)
+   - cnc-wp-private-rt: 인터넷 게이트웨이 없음. 내부 서버(server-ci, server-dns, k8s)
+   - 세 표 모두 `10.10.0.0/16 → local`이 기본으로 있어 서브넷끼리 통한다.
+
+   NHN 라우터가 보는 표:
 
    | 목적지 | 보낼 곳 |
    |---|---|
@@ -58,7 +83,8 @@ PC --(WireGuard 통로)--> server-vpn --(포워딩+NAT)--> server-ci Nginx --> J
    | 0.0.0.0/0 | igw-main (인터넷) |
 
    더 좁게 맞는 줄이 이긴다 → 10.10.x는 local. NHN은 VPC 안 모든 서버의 위치를 알고 있어서 바로 배달한다. 서브넷이 달라도(10.10.1.x → 10.10.2.x) 별도 설정 없이 통한다.
-   확인: `ip route get 10.10.2.12`, 콘솔 Network > Routing
+   답장도 server-ci/dns 쪽 cnc-wp-private-rt의 local 줄로 10.10.1.77에 돌아온다.
+   확인: `ip route`, `ip route get 10.10.2.12`, 콘솔 Network > Routing > 표 선택 > 라우트 탭
 
 7. **보안 그룹 검사**
    도착 직전에 받는 서버의 보안 그룹(sg-dns, sg-ci)이 허용 여부를 검사한다.
@@ -78,6 +104,16 @@ PC --(WireGuard 통로)--> server-vpn --(포워딩+NAT)--> server-ci Nginx --> J
    | sonar.aim.internal | 127.0.0.1:9000 |
    | zot.aim.internal | 127.0.0.1:5000 |
    | grafana / argocd.aim.internal | k8s 워커 |
+
+## server-vpn 안의 역할 나누기
+
+| 누가 | 하는 일 |
+|---|---|
+| WireGuard (wg0) | 봉투 잠그기·열기만 (통로) |
+| 리눅스 IP 포워딩 | "내 것 아니니 넘겨줘도 된다" 허가 스위치. DNS 질의든 server-ci 접속이든 매번 거침 |
+| 리눅스 NAT | 넘길 때 보낸 사람을 10.10.1.77로 바꾸고, 답장 때 되돌림 |
+
+WireGuard만 있으면 server-vpn 자신과만 통신된다. 뒤 서버로 가려면 포워딩 + NAT가 필요하다.
 
 ## 누가 설정했나
 
