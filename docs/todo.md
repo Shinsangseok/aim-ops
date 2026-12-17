@@ -60,6 +60,15 @@
 - [ ] Keycloak 담당: 경로 `/login` → `/keycloak` 변경, HTTPRoute
 - [ ] 프론트 `keycloakConfig.js` url 입력
 
+## Keycloak용 MySQL (2026-12-17)
+- 공용 MySQL에 `keycloak` DB·전용 계정(REQUIRE SSL, 최대 30연결)·SAN 인증서(기존 CA로 서명). 백엔드는 TLS 안 써서 영향 없음. `docs/keycloak-db.md`
+- [x] 0단계 확인, 작업 전 전체 백업(k8s-control `~/backup`)
+- [x] DB·계정, Secret `security/keycloak-db`
+- [x] SAN 서버 인증서 + RELOAD TLS, VERIFY_IDENTITY 접속 확인
+- [x] CA ConfigMap `security/mysql-ca`
+- [ ] 자동 백업 CronJob `k8s/mysql-backup.yaml` 적용·수동 1회 확인
+- [ ] 나중: `root`@`%` 정리, NetworkPolicy, 복구 연습, CronJob을 aim-deploy로 이전
+
 ## Ansible 제어 노드 전환 (2026-12-16, 완료)
 - 결정: 서버마다 저장소를 받아 자기 자신에게 실행하던 방식 → **server-dns 한 대**에서 SSH로 server-vpn·server-dns·server-ci를 관리 (`ansible/inventory-all.ini`, 커밋 bfc9aa9). 이유: 공인 IP 없는 내부 서버, 이미 저장소·Ansible 있음. Bastion·server-vpn은 인터넷에 열려 있어 제외
 - [x] server-dns 전용 키 `~/.ssh/aim-ansible`(ed25519) → server-ci·server-vpn `authorized_keys` 등록 (백업 `authorized_keys.bak-20261216`)
@@ -117,7 +126,7 @@
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
 - [ ] 저장소 private 전환 + 읽기 전용 Deploy key (12-16 제어 노드 전환 후에는 server-dns 한 곳만 있으면 됨)
-- [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http)
+- [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http). 12-17 점검: server-ci에는 Envoy 경유 블록 없음, Envoy 경로는 server-lb→30336으로 이미 HTTPS (`docs/internal-proxy.md` "내부 HTTPS 점검")
 - [x] 팀원 피어 발급 및 1:1 전달 (12-15)
 - [ ] VPN 클라이언트끼리 통신 차단(nftables), 필요 시 사용자별 접근 제한
 - [ ] 다이어그램 정리: 검은 박스 예시 IP, `*.example.com` 라벨, 외부 개발자 경로(VPN 경유), Bastion 추가

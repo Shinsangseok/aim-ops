@@ -1,0 +1,64 @@
+# 공용 MySQL 자동 백업 (cnc-wearpoint). 매일 03:00 KST, 7일 보관, NFS PVC.
+# 기존 리소스는 건드리지 않음 (새 PVC, 새 CronJob만). docs/keycloak-db.md
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-backup
+  namespace: cnc-wearpoint
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: nfs-client
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup
+  namespace: cnc-wearpoint
+spec:
+  schedule: "0 3 * * *"
+  timeZone: "Asia/Seoul"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: backup
+              image: mysql:8.4          # mysql StatefulSet과 같은 이미지로 맞춤
+              env:
+                - name: MYSQL_PWD       # 명령줄에 비밀번호가 안 보이게
+                  valueFrom:
+                    secretKeyRef:
+                      name: mysql-secret          # 0번 확인 결과로 맞춤
+                      key: MYSQL_ROOT_PASSWORD    # 0번 확인 결과로 맞춤
+              command: ["bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  f=/backup/mysql-all-$(date +%Y%m%d-%H%M).sql.gz
+                  mysqldump -h mysql -uroot --ssl-mode=REQUIRED \
+                    --single-transaction --routines --triggers --events --all-databases \
+                    | gzip > "$f.tmp"
+                  zcat "$f.tmp" | tail -1 | grep -q "Dump completed"
+                  mv "$f.tmp" "$f"
+                  find /backup -name 'mysql-all-*.sql.gz' -mtime +6 -delete
+                  find /backup -name '*.tmp' -mmin +60 -delete
+                  ls -lh /backup
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {memory: 512Mi}
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: mysql-backup
