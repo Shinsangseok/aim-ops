@@ -1,16 +1,25 @@
 # Keycloak 주소 (2026-12-17 확정)
 
-| 주소 | 무엇 | 누가 |
-|---|---|---|
-| `https://aimw.duckdns.org/login` | 프론트의 로그인 입구. 누르면 Keycloak 로그인 화면으로 이동 | 모두 |
-| `https://aimw.duckdns.org/keycloak/realms/...` | Keycloak 로그인 화면 (자동으로 거쳐 감) | 모두 |
-| `https://aimw.duckdns.org/keycloak/admin/` | Keycloak 관리 콘솔 | VPN만 |
+## 세 주소의 관계
+- `/login`: 프론트(React)의 로그인 입구. 들어오면 Keycloak 로그인 화면으로 보내고, 로그인 후 원래 페이지로 돌아온다.
+- `/keycloak`: Keycloak 자체의 주소(`KC_HTTP_RELATIVE_PATH=/keycloak`). 로그인 화면·토큰 발급은 `/keycloak/realms/aim/...`.
+- `/keycloak/admin/`: Keycloak 관리 콘솔. 콘솔 안쪽 `/admin/` 은 Keycloak이 정한 경로라 바꿀 수 없다. VPN에서 `/keycloak` 만 입력해도 콘솔로 이동.
+
+## 접근 범위 (공개: realms·resources / VPN 전용: admin·master)
+| 주소 | 내용 | VPN 밖 | VPN 안 |
+|---|---|---|---|
+| `/keycloak/realms/aim/...` | 로그인 화면, 토큰 | 열림 | 열림 |
+| `/keycloak/resources/...` | 로그인 화면의 CSS·이미지 | 열림 | 열림 |
+| `/keycloak/admin/` | 관리 콘솔 | 404 | 열림 |
+| `/keycloak/realms/master` | 관리자 로그인 영역 | 404 | 열림 |
+
+12-17 확인: VPN 밖에서 issuer 정상, `/keycloak/admin/`·`/keycloak/realms/master` 404.
 
 ```
 VPN 끔: 인터넷 → server-lb → /keycloak/realms/, /keycloak/resources/ 만 통과 → Envoy → Keycloak
 VPN 켬: server-dns → 10.10.1.52 → server-lb (출발지 10.10.1.77) → /keycloak 전체 통과 → 관리 콘솔
 ```
-관리자 페이지(`/admin`)와 같은 방식(`docs/admin-access.md`). 공개 경로는 Keycloak 문서 권장(realms, resources)만. 관리자 로그인 realm `master`는 VPN만.
+막는 곳은 server-lb(`server-lb/aim-admin-guard.conf`). 관리자 페이지(`/admin`)와 같은 방식(`docs/admin-access.md`). 공개 경로는 Keycloak 문서 권장(realms, resources)만.
 
 ## Keycloak 담당에게 변경 요청 (현재 `/login` → `/keycloak`)
 
@@ -37,14 +46,15 @@ VPN 켬: server-dns → 10.10.1.52 → server-lb (출발지 10.10.1.77) → /key
 ## 공개 경로 연결 (12-17 확인: 없음)
 `/keycloak/realms/aim` 이 프론트 index.html(200)을 돌려줌 → `/keycloak` 으로 가는 HTTPRoute가 없어 기존 프론트 라우트(`/`)가 받는다.
 
-만든 것 (`k8s/keycloak-route.yaml`, 수동 apply)
-| 리소스 | 위치 | 역할 |
+만든 것 (원본: aim-deploy `auth/`, Argo CD 앱 `aim-keycloak`)
+| 리소스 | 파일 | 역할 |
 |---|---|---|
-| HTTPRoute `keycloak-route` | security | `aimw.duckdns.org` + `/keycloak` → `keycloak:8443` (Gateway https 리스너가 security 허용) |
-| BackendTLSPolicy `keycloak-backend-tls` | security | Envoy → Keycloak HTTPS, `keycloak-ca`로 인증서 검증 |
+| HTTPRoute `keycloak-route` (security) | `auth/keycloak-http-route.yaml` | `aimw.duckdns.org` + `/keycloak` → `keycloak:8443` |
+| BackendTLSPolicy `keycloak-backend-tls` (security) | `auth/keycloak-backend-tls-policy.yaml` | Envoy → Keycloak HTTPS, `keycloak-ca`로 검증 |
 
-- 담당: 사용자(백엔드·프론트 연결 담당). Keycloak 담당에게는 이 두 이름을 우리가 관리한다고 공유.
-- Argo CD `aim-keycloak`은 수동 sync·자동 prune 없음. 추적 표시 없는 리소스는 건드리지 않는다.
+- 12-17 수동 apply로 먼저 연결 → aim-deploy에 같은 내용을 넣고 Argo sync로 인계. 수정은 aim-deploy에서.
+- Argo sync 확인 후 이 저장소의 `k8s/keycloak-route.yaml` 삭제 (원본은 aim-deploy 하나).
+- 공개 범위 제한은 server-lb(`server-lb/aim-admin-guard.conf`). 경로를 좁히면 VPN 관리 콘솔이 안 열리므로 `/keycloak` 하나로 둔다.
 
 ## keycloak.aim.internal 을 쓰지 않은 이유
 관리 콘솔은 브라우저 암호화 기능(Web Crypto) 때문에 HTTPS에서만 동작한다. `*.aim.internal`은 아직 HTTP라 콘솔이 빈 화면이 된다.
