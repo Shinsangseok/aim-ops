@@ -54,6 +54,12 @@
 - [x] D. 이전 방식(admin.aim.internal, `admin-vpn-route`) 정리 (12-17 완료)
 - [ ] Keycloak 때 백엔드 `/api/admin/` `aim-admin` 검사
 
+## Keycloak (2026-12-17)
+- `/login` 프론트 로그인 입구(공개), `/keycloak/realms/` 로그인 화면(공개), `/keycloak/admin/` 관리 콘솔(VPN만). `docs/keycloak.md`
+- [ ] server-lb `/keycloak` 줄 (`lb.yml`)
+- [ ] Keycloak 담당: 경로 `/login` → `/keycloak` 변경, HTTPRoute
+- [ ] 프론트 `keycloakConfig.js` url 입력
+
 ## Ansible 제어 노드 전환 (2026-12-16, 완료)
 - 결정: 서버마다 저장소를 받아 자기 자신에게 실행하던 방식 → **server-dns 한 대**에서 SSH로 server-vpn·server-dns·server-ci를 관리 (`ansible/inventory-all.ini`, 커밋 bfc9aa9). 이유: 공인 IP 없는 내부 서버, 이미 저장소·Ansible 있음. Bastion·server-vpn은 인터넷에 열려 있어 제외
 - [x] server-dns 전용 키 `~/.ssh/aim-ansible`(ed25519) → server-ci·server-vpn `authorized_keys` 등록 (백업 `authorized_keys.bak-20261216`)
