@@ -174,8 +174,8 @@ DNS는 주소만 알려 주고, 실제 접속은 그 주소로 **직접** 갑니
 
 ### 3-5. server-lb → Envoy 연결 설정은 어디에?
 
-- **저장소에는 없습니다.** server-lb 서버의 `/etc/nginx/conf.d/` 안 `aimw.duckdns.org` 설정 파일에 있습니다. `lb.yml`은 관리자 경로 제한(guard)만 추가합니다.
-- 확인: `[rocky@server-lb ~]$ sudo nginx -T 2>/dev/null | grep -n -B3 -A3 proxy_pass`
+- **저장소에는 없습니다.** server-lb의 `/etc/nginx/conf.d/`에 있습니다(12-19 확인): `wearpoint-https-proxy.conf`(`proxy_pass https://envoy_gateway_https`), `envoy-https-upstream.conf`(워커 노드 4대의 30336), `wearpoint-http-redirect.conf`, `default-https-reject.conf`. `lb.yml`은 관리자 경로 제한(`aim-admin-guard.conf`)만 추가합니다.
+- 움직이는 순서와 암호화 구간은 `docs/traffic-paths.md` 2장에 정리했습니다.
 - 저장소에 사본을 남기는 것을 개선 과제로 둡니다(11장).
 
 ### 3-6. BIND가 멈추면 무엇이 멈추나
