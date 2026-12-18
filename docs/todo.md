@@ -125,11 +125,24 @@
 - [ ] dns-labs README에 "Infra DNS는 BIND9로 이전" 기록 (커밋 여부 확인)
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
-- [ ] 저장소 private 전환 + 읽기 전용 Deploy key (12-16 제어 노드 전환 후에는 server-dns 한 곳만 있으면 됨)
+- [x] 저장소 private 전환 (12-18)
+- [ ] server-dns 읽기 전용 Deploy key → `git remote set-url` → `git pull` 확인 (`docs/deploy-key.md`)
 - [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http). 12-17 점검: server-ci에는 Envoy 경유 블록 없음, Envoy 경로는 server-lb→30336으로 이미 HTTPS (`docs/internal-proxy.md` "내부 HTTPS 점검")
 - [x] 팀원 피어 발급 및 1:1 전달 (12-15)
 - [ ] VPN 클라이언트끼리 통신 차단(nftables), 필요 시 사용자별 접근 제한
 - [ ] 다이어그램 정리: 검은 박스 예시 IP, `*.example.com` 라벨, 외부 개발자 경로(VPN 경유), Bastion 추가
+
+## DNS 보안 PoC · DNS 비상 대비 (2026-12-18)
+- 문서: `docs/dns-security/` (요약본 v4, 시연 시안), `docs/dns-down.md` (DNS 장애 비상 메모), `docs/deploy-key.md`
+- 시나리오 A′ 확정: 내부 감염(front 파드) → 무작위 이름 폭주 → BIND 마비 → 감염 파드만 차단 → 복구 확인. 외부 DDoS는 예상 질문으로
+- 실험 환경만 사용. 운영 server-dns·운영 k8s에는 장애를 일으키지 않음
+- [ ] 실험 VM 3대 위치(새 서브넷 / 별도 VPC)·사양 결정
+- [ ] 외부 AI API 키, 관제 VM의 외부 HTTPS·587 가능 여부
+- [ ] 어떤 VM이 BIND를 직접 쓰는지 확인 (`nmcli -g IP4.DNS device show`)
+- [ ] server-lb → Envoy 설정 사본을 저장소에 보관 (`sudo nginx -T`)
+- [ ] 팀원 Collaborators 초대 (비공개 전환으로 문서 열람에 필요)
+- [ ] `ansible/README.md`의 `git clone https://…` 안내를 비공개 기준으로 수정
+- [ ] (개선 과제) 보조 DNS: 같은 `dns.yml`, WireGuard `DNS` 2개, CoreDNS 전달 2개(k8s 담당 승인). 약 반나절
 
 ## 운영 메모
 - 학원 규칙: 18시 이후 VM 정지. server-vpn은 `wg-quick@wg0` enabled 상태라 시작만 하면 VPN 자동 복구
