@@ -26,4 +26,6 @@
 
 권한: Grafana는 Keycloak `aim-admin`만 Viewer(그 외 로그인 거부). iframe 안에서도 같은 규칙.
 
-되돌리기: `helm rollback monitoring <이전 REVISION> -n monitoring`, aim-deploy 커밋 revert 후 프론트 재시작. 기존 `http://grafana.aim.internal`(NodePort)은 그대로 둔다.
+기존 주소 `http://grafana.aim.internal`: Grafana는 `root_url`이 하나뿐이라 Keycloak 로그인은 새 주소에서만 끝난다. 그래서 server-ci Nginx가 기존 주소를 새 주소로 301(경로 유지)한다. 기존 주소로 들어와도 로그인된다. Helm 적용(D) **뒤에** `proxy.yml` 적용. `/api/`(토큰으로 부르는 프로그램, 상태 확인)는 301 없이 지금처럼 직접 연결.
+
+되돌리기: `helm rollback monitoring <이전 REVISION> -n monitoring`, aim-deploy 커밋 revert 후 프론트 재시작, `nginx/aim-internal.conf` revert 후 `proxy.yml`.
