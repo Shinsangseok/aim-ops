@@ -1,6 +1,6 @@
 # 공개 주소 /keycloak → Keycloak(security/keycloak:8443 HTTPS) (2026-12-17)
 # Gateway https 리스너가 security 네임스페이스 라우트를 허용하므로 security에 둔다 (ReferenceGrant 불필요)
-# Argo CD(aim-keycloak) 관리 밖. 수동 apply, 원본은 이 파일 (docs/keycloak.md)
+# [변경] 참고용 사본. 운영 원본은 aim-deploy auth/ (Argo aim-keycloak 관리, 12-18). 이 파일로 apply 하지 말 것
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
