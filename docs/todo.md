@@ -40,7 +40,7 @@
 - [ ] 팀원 로컬 저장소 원격 주소 변경 안내 (`git remote set-url`)
 - [x] k8s 확인: Grafana·Argo CD 모두 ClusterIP, 공개 Envoy Gateway(server-lb 경유)에는 붙이지 않기로
 - [x] Grafana 테스트 연결 (NodePort 32618, sg-k8s-worker 규칙, Nginx, DNS) → `http://grafana.aim.internal` (V19)
-- [ ] Grafana 정식 입구 결정 (k8s 담당자): 유지 / 내부 전용 Envoy Gateway / 되돌리기 (되돌리는 4가지는 `docs/internal-proxy.md`)
+- [x] Grafana 정식 입구 (12-18): `https://aimw.duckdns.org/grafana/` (VPN 전용, 프론트 nginx 경유). `grafana.aim.internal`은 301. `docs/grafana-embed.md`
 - [x] Argo CD 테스트 연결 (12-16, k8s 담당자 허락): NodePort 32619(HTTPS), sg-k8s-worker 규칙, Nginx(`proxy_cookie_flags ~ nosecure`), DNS → `http://argocd.aim.internal` (V22). Argo 설정 변경 없음
 - [ ] Argo CD 정식 입구 결정 (Grafana와 함께, k8s 담당자)
 - [ ] (보류) Zot 레지스트리 주소를 이름으로 (`docs/internal-proxy.md` 다음 단계 참고)
@@ -137,3 +137,12 @@
 - private VM(server-ci `10.10.2.12`, server-dns `10.10.2.16`)은 Bastion 경유. Windows는 `-J` 대신 ProxyCommand:
   `ssh -i <키> -o ProxyCommand="ssh -i <키> -W %h:%p rocky@<Bastion FIP>" rocky@10.10.2.12`
   (키는 전체 경로로 지정. 상대 경로면 PowerShell 시작 폴더 `C:\Windows\System32`에서 찾다가 실패)
+
+## 관리자 페이지 모니터링 (2026-12-18 완료)
+- [x] A. server-lb `/grafana*` VPN만 (`lb.yml`)
+- [x] B. Keycloak `aim-grafana` Redirect URI 추가
+- [x] C. 프론트 nginx `/grafana/`, `/grafana-admin` (aim-deploy)
+- [x] D. Grafana Helm rev6 (`root_url`, `allow_embedding`, `auto_login`, Recreate·PVC 값 기록)
+- [x] E. 관리자 메뉴 "모니터링" (jenkins-38), SonarQube 정규식 수정
+- [x] server-ci `grafana.aim.internal` 301, `/api/` 직접 (`proxy.yml`)
+- [x] DB 조회 전용 접속(DBeaver, 터널) `docs/db-readonly.md`
