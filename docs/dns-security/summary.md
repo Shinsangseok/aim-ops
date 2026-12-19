@@ -21,7 +21,7 @@
 |---|---|---|
 | 대상 환경 | **AIM 팀 인프라**(NHN Cloud)의 구조를 본뜬 **실험 환경**. 운영 서버에는 장애·차단을 일으키지 않음 | 확정 |
 | 시나리오 | **감염된 빌드 서버(server-ci)**가 `aim.internal` 아래 무작위 이름을 퍼부어 BIND가 마비 → server-ci만 5분 차단 → 숫자로 복구 확인 → 담당자 인계·격리 (4장) | 확정 (12-19) |
-| 감염원 | **server-ci.** 감염 가능성 × 감염됐을 때 피해가 가장 큰 서버 (10-6) | 확정 (12-19). 빌드가 밖에서 무엇을 받는지 확인 필요 |
+| 감염원 | **server-ci.** 감염 가능성 × 감염됐을 때 피해가 가장 큰 서버 (10-6) | 확정 (12-19). Jenkinsfile 확인됨, 테스트 스크립트·Containerfile 확인 필요 |
 | 차단 뒤 | 차단은 응급처치. 근거 인계 → 격리·교체(담당자) → 만료 1분 전 재확인 (4-9) | 확정 (12-19) |
 | v4에서 뺀 것 | 쿠버네티스(CoreDNS·파드) 흉내. **예상 질문 답변(10-5)과 다음 단계 과제**로 돌림 | 확정 (12-19) |
 | 외부 DDoS | 발표 도입에서 다루지 않고 **예상 질문(10-1)**으로 답함 | 확정 |
@@ -281,8 +281,8 @@ v5 시나리오의 server-ci는 주소가 BIND에 **바로 보이는** 경우라
 |---|---|---|---|
 | ① 응급: DNS 5분 차단 | 팀 전체 DNS 살리기 | 시스템 + 사람 승인 | **구현 (시연)** |
 | ② 인계 | 담당자에게 근거 전달 (출처, 시작 시각, 초당 질문 수, 예시 이름) | 시스템 | 화면·감사 로그 (메일은 6시간 뒤) |
-| ③ 격리 | server-ci를 네트워크에서 떼기: 관리자 접속만 허용하는 격리용 보안 그룹으로 교체 | 서버 담당자 | 절차만 문서 |
-| ④ 조사·교체 | 디스크 보존(조사용), 깨끗한 서버로 다시 세우기, 빌드에 쓰던 키·비밀번호 모두 교체, 최근 만든 이미지 점검 | 서버 담당자 | 절차만 문서 |
+| ③ 격리 | server-ci를 네트워크에서 떼기: 관리자 접속만 허용하는 격리용 보안 그룹으로 교체 | 서버 담당자 | 절차만 문서 ([server-ci-recovery.md](server-ci-recovery.md)) |
+| ④ 조사·교체 | 디스크 보존(조사용), 깨끗한 서버로 다시 세우기, 빌드에 쓰던 키·비밀번호 모두 교체, 최근 만든 이미지 점검 | 서버 담당자 | 절차만 문서 ([server-ci-recovery.md](server-ci-recovery.md)) |
 | ⑤ 확인 후 복귀 | 새 서버의 DNS 질문이 평소 수준인지 같은 기준으로 확인 → 차단 해제 | 시스템 + 사람 | 여유 있으면 |
 
 **만료 1분 전 재확인** (5분 뒤 그냥 풀리면 공격이 다시 시작될 수 있어서)
@@ -299,6 +299,7 @@ v5 시나리오의 server-ci는 주소가 BIND에 **바로 보이는** 경우라
 | 팀 전체의 DNS 장애 (피해 확산 막기) | 감염 자체 (격리·교체는 서버 담당자) |
 
 - **격리 동안 팀 도구도 못 씁니다.** 운영 이름 6개(gitea·jenkins·zot·sonar·grafana·argocd)가 모두 server-ci(10.10.2.12)를 가리킵니다(`dns.yml`). DNS를 살려도 server-ci의 도구는 교체가 끝날 때까지 쓸 수 없습니다. 이건 DNS 문제가 아니라 감염된 서버 문제입니다.
+- **server-ci는 백업이 없습니다** (11장 #10). 지금 상태로 새로 세우면 하루 정도로 봅니다 [추정, 잰 적 없음]. 같은 IP로 다시 세우는 순서, 키 교체 목록, 단계별 시간은 [server-ci-recovery.md](server-ci-recovery.md)(초안)에 있습니다.
 - **오탐일 수도 있을 때:** 차단 대신 "그 서버만 속도 제한"(평소 양은 통과, 폭주만 잘림)을 쓸 수 있습니다. 감염이 확실하면 차단이 맞아서, 시연은 차단으로 두고 이것은 질문 답변용으로 준비합니다.
 
 ---
@@ -494,7 +495,7 @@ v5 시나리오의 server-ci는 주소가 BIND에 **바로 보이는** 경우라
 |---|---|---|---|
 | 1 ★ | 왜 실제 운영이 아니라 실험 환경인가? | 운영 DNS가 멈추면 팀 전체가 멈춤. 같은 설정 코드(`dns.yml`)로 만든 실험 환경에서 재현하고, 운영은 응답 확인만 함 | 실험 BIND 처리 능력을 낮춤(#9) |
 | 2 ★ | 뉴스는 외부 DDoS인데 왜 내부 감염? | 우리 BIND는 밖에서 직접 칠 수 없음(세 겹). 현실적인 길은 안에 들어온 것 → 10-1 | 공개 입구(server-lb)는 따로 대책 필요 |
-| 3 ★ | 왜 하필 server-ci인가? 어떻게 감염됐나? | 감염 가능성 × 피해가 가장 큰 서버. 빌드할 때마다 밖에서 받은 코드를 실행하고(실제 사건: Shai-Hulud 2025), 여기서 만든 이미지가 쿠버네티스로 배포됨 → 10-6 | 우리 빌드가 밖에서 무엇을 받는지는 확인 필요 (12장 #13) |
+| 3 ★ | 왜 하필 server-ci인가? 어떻게 감염됐나? | 감염 가능성 × 피해가 가장 큰 서버. 빌드할 때마다 밖에서 받은 코드를 실행하고(실제 사건: Shai-Hulud 2025), 여기서 만든 이미지가 쿠버네티스로 배포됨 → 10-6 | Jenkinsfile 확인됨. 패키지를 받는 줄이 있는지는 테스트 스크립트·Containerfile 확인 필요 (12장 #13) |
 | 4 ★ | 쿠버네티스 파드가 감염되면? | BIND에는 CoreDNS(노드) 주소로 보여 이 방식으로는 바로 못 막음. CoreDNS 기록으로 출처를 찾아야 함 → 10-5 | 다음 단계 과제 |
 | 5 ★ | VPN 사용자 한 명이 공격하면? | 모두 server-vpn 주소로 보여서 BIND에서 막으면 팀 전체가 끊김 → 보호 주소라 차단 거부. 그 사람의 WireGuard 피어를 server-vpn에서 끊어야 함(피어 삭제 즉시 차단은 확인됨) | 이번 PoC에는 없음 |
 | 6 | server-ci를 막으면 빌드가 멈추지 않나? | 멈추는 게 맞음. 감염된 빌드 서버가 돌면 악성 이미지가 배포될 수 있음. 격리 동안 팀 도구도 못 씀 → 4-9 | 교체 시간은 아직 안 재 봄 |
@@ -590,7 +591,7 @@ v5 시나리오의 server-ci는 주소가 BIND에 **바로 보이는** 경우라
 
 | 서버 | 감염 가능성 | 감염됐을 때 피해 | 이번 대응 방식 |
 |---|---|---|---|
-| **server-ci** | **높음:** 빌드마다 밖의 코드를 받아 실행 | **큼:** 팀 도구 6개가 모여 있음, 만든 이미지가 쿠버네티스로 배포, 비상용 Ansible | 그 주소만 BIND 앞에서 차단 → **이번 시나리오** |
+| **server-ci** | **높음:** 빌드마다 밖의 코드를 받아 실행 | **큼:** 팀 도구 6개가 모여 있음, 만든 이미지가 쿠버네티스로 배포, 배포 저장소에 쓰기 권한이 있어 어떤 이미지가 배포될지도 정함, 백업이 없어 잃으면 되살리기 어려움 (11장 #10) | 그 주소만 BIND 앞에서 차단 → **이번 시나리오** |
 | 쿠버네티스 노드·파드 | 높음: 웹 파드는 인터넷 요청을 받음 | 큼 | BIND에는 CoreDNS 주소로 보임 → CoreDNS 기록으로 찾기 (#4, 10-5, 다음 단계) |
 | server-vpn | 상대적으로 낮음: WireGuard는 키 없는 접속에 응답하지 않고, 정해진 프로그램만 실행 | 큼: 팀원 전원의 입구 | 주소 차단 불가(보호 목록) → server-vpn에서 피어 차단 (#5) |
 | server-lb, Bastion | (server-lb는 인터넷에 공개) | — | 보안 그룹상 BIND에 질문 자체를 못 함 |
@@ -605,14 +606,17 @@ v5 시나리오의 server-ci는 주소가 BIND에 **바로 보이는** 경우라
 | 팀 도구 이름 6개가 모두 server-ci를 가리킴 | `ansible/group_vars/dns.yml` | 확인됨 |
 | 쿠버네티스가 Zot에서 이미지를 받아 감 | `docs/internal-proxy.md` ("k8s pull 경로") | 확인됨 |
 | Jenkins로 프런트엔드를 빌드함 (빌드 번호 jenkins-37·38) | `docs/grafana-embed.md` | 확인됨 |
-| 빌드 중 밖에서 무엇을 받는지 (npm 패키지, 기본 이미지, Jenkins 플러그인) | Jenkinsfile, Containerfile의 `FROM`, Jenkins 플러그인 목록 | **확인 필요** (12장 #13) |
+| 빌드마다 테스트 스크립트(`sonarscripts/coverage.sh`)를 돌리고, 바뀐 앱의 이미지를 만듦 (database·serve·backend·frontend·mlflow·keycloak, 선택으로 model-register) | 앱 저장소 Jenkinsfile | 확인됨 (12-19) |
+| backend 이미지는 `--pull=always`: 빌드할 때마다 기본 이미지를 새로 받음 | Jenkinsfile | 확인됨 (12-19). 어디서 무엇을 받는지는 Containerfile `FROM` 확인 필요 |
+| Jenkins가 배포 저장소 aim-deploy에 쓰기 권한(`gitea-deploy-write`)이 있어, 쿠버네티스에 배포될 이미지 태그를 바꿈 | Jenkinsfile (배포 저장소 갱신 단계) | 확인됨 (12-19) |
+| 테스트·빌드 중에 npm·pip 패키지를 받는지 | `sonarscripts/coverage.sh`, Containerfile의 `RUN` 줄, Jenkins 플러그인 목록 | **확인 필요** (12장 #13) |
 | Shai-Hulud(2025): npm 웜이 CI의 비밀 키를 훔침. 피해 CI 종류에 Jenkins도 있었다는 분석 | [Wiz](https://www.wiz.io/blog/shai-hulud-npm-supply-chain-attack), [BleepingComputer](https://www.bleepingcomputer.com/news/security/shai-hulud-20-npm-malware-attack-exposed-up-to-400-000-dev-secrets/) | 공개 보도. Jenkins 부분은 발표 전 원문 확인 |
 | Codecov(2021): CI에서 실행되는 스크립트가 바뀌어 CI의 환경 변수(키 등)가 유출 | [Codecov 공지](https://about.codecov.io/security-update/) | 공개 자료 |
 | OWASP CI/CD 위험 Top 10의 3번이 "의존성 체인 악용" | [OWASP](https://owasp.org/www-project-top-10-ci-cd-security-risks/) | 공개 자료 |
 | Mirai 봇넷의 공격 기능 중 Water Torture(무작위 이름 폭주) | [Radware](https://www.radware.com/blog/security/insight-into-mirais-source-code/) | 공개 자료 |
 
 - 우리 빌드를 확인하기 전에도 말할 수 있는 일반 사실: npm은 패키지를 설치할 때 그 패키지의 설치 스크립트를 기본으로 실행합니다. 패키지를 받는 것 자체가 남의 코드를 실행하는 일입니다.
-- **발표 전에 꼭:** Jenkinsfile에 `npm install`·`npm ci` 같은 줄이 있는지 확인합니다. 없으면 "기본 이미지·Jenkins 플러그인" 쪽으로 말을 바꿉니다.
+- **발표 전에 꼭:** Jenkinsfile에는 `npm` 줄이 직접 없고, 테스트는 `sonarscripts/coverage.sh`에서 돕니다(12-19 확인). 이 스크립트와 Containerfile의 `RUN` 줄에 `npm ci`·`pip install` 같은 줄이 있는지 확인합니다. 없으면 "기본 이미지·Jenkins 플러그인" 쪽으로 말을 바꿉니다.
 - 주의: Shai-Hulud는 비밀 키를 훔쳤지 DNS를 폭주시키지는 않았습니다. **감염 경로는 실제 사건에서, 감염 뒤 행동(DNS 폭주)은 Mirai 같은 봇넷의 실제 기능에서** 가져왔다고 나눠 말합니다.
 
 ---
@@ -632,6 +636,7 @@ v5 시나리오의 server-ci는 주소가 BIND에 **바로 보이는** 경우라
 | 7 | 운영 BIND에 질문 기록·지표 없음 | 실제 공격이 와도 숫자로 못 봄 | 실험 BIND로 먼저 확인 → C 2단계 / 운영 `dns.yml` 개선 과제 | PoC 뒤 |
 | 8 | VPN 사용자는 내부 모든 포트에 닿음(팀 결정) | 팀원 PC 하나가 감염되면 내부 전체에 닿음 | 참고만. 팀에서 검토 | 팀 결정 |
 | 9 | **frontend·Envoy 파드가 1개씩** (`docs/traffic-paths.md`) | 그 파드가 있는 워커(worker1·worker3)가 꺼지거나 파드를 교체하면 사이트가 몇 분 멈출 수 있음(쿠버네티스 기본 대기 약 5분 [확인 필요]). 운영 시연의 "VM 꺼짐 복구"와도 관련 | 2개 이상, 서로 다른 노드에 | 쿠버네티스 담당자 판단 |
+| 10 | **server-ci 백업 없음** (12-19 확인: Gitea·Zot·Jenkins 데이터가 모두 server-ci 자체 디스크(xfs)에 있고 NFS 연결 없음) | 디스크가 망가지거나 감염돼 지우면 Gitea 이슈·설정, Jenkins 작업·키, Zot 이미지를 잃음. 코드는 팀원 PC의 git 사본으로만 복구 | Gitea 데이터·Jenkins 홈을 매일 압축해 server-ci 밖으로 복사 (12-19 `du`: Gitea 56MB + Jenkins 453MB = 하루 약 0.5GB. Zot 16GB는 다시 빌드할 수 있어 나중). 복구 리허설 1번으로 시간 재기 | 반나절 + CI 담당 팀원 합의 |
 
 ---
 
@@ -651,7 +656,7 @@ v5 시나리오의 server-ci는 주소가 BIND에 **바로 보이는** 경우라
 | 10 | server-dns를 다시 만들 때 걸리는 시간, 같은 IP 가능 여부 | 실험 DNS를 만들 때 함께 재 봄 |
 | 11 | 자동 대응 스위치 | 지금은 꺼 둠 |
 | 12 | 상세판(`detailed-v1.md`) | 옛 시나리오라 참고만. 구현은 이 요약본 기준 |
-| 13 | server-ci 빌드가 밖에서 무엇을 받는지: Jenkinsfile(npm 등), Containerfile의 `FROM`, Jenkins 플러그인 목록 | CI 담당 팀원, 또는 Gitea에서 직접 확인 (10-6 근거, **발표 전 필수**) |
+| 13 | server-ci 빌드가 밖에서 무엇을 받는지. Jenkinsfile은 확인됨(12-19). 남은 것: `sonarscripts/coverage.sh`, Containerfile의 `FROM`·`RUN` 줄, Jenkins 플러그인 목록 | 발표자가 앱 저장소에서 확인, 플러그인은 CI 담당 팀원 (10-6 근거, **발표 전 필수**) |
 
 **확인 명령 (Rocky Linux 9.8 서버에서, 프롬프트 `[rocky@서버 ~]$`)**
 

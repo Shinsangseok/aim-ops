@@ -13,6 +13,7 @@ DNS 공격 탐지 → AI 분석 → 안전 검사 → 사람 승인 → 차단 �
 | [summary.md](summary.md) | **요약본 v5 (최신).** 결정 사항, 실제 구조와 흐름, 시나리오, 실험 VM 3대와 네트워크, 시연 각본, 안전장치, 6시간 계획, 예상 질문, 발견한 위험 | 모두 |
 | [llm-choice.md](llm-choice.md) | **AI(LLM) 선택과 모델 시험 계획.** 외부 API 대신 관제 VM에 직접 설치, 모델 크기와 압축, 합격 기준, "합격한 것 중 가장 작은 모델" 규칙, 예상 질문 | 모두 |
 | [talk-why-server-ci.md](talk-why-server-ci.md) | **발표 대본: 왜 server-ci를 감염원으로 골랐나.** 시연용 10초·20초 버전, 질문용 전체 대본, 쓰면 안 되는 말, 문장별 근거 | 발표자 |
+| [server-ci-recovery.md](server-ci-recovery.md) | **server-ci 감염 시 대응·복구 절차 (초안).** 격리 → 증거 보존 → 키 교체 → 같은 IP로 새 서버 → 데이터 → 확인. 단계별 시간 추정, 개선 과제. 해 본 적 없는 초안 | 발표자, CI 담당 |
 | [detailed-v1.md](detailed-v1.md) | 상세판 v1 (코드·설정 예시). 옛 시나리오 기준이라 맨 위 안내를 먼저 읽기 | 구현 담당 |
 | [demo-intrusion.html](demo-intrusion.html) | **시연 화면 시안 (v5, 최신).** 버튼 4개로 장애 → 승인 → 복구 흐름 재생 | 모두 |
 | [demo-external-ddos.html](demo-external-ddos.html) | 첫 시안 (외부 공격). 예상 질문 "외부 DDoS는?"에 대비한 예비 화면 | 발표자 |
