@@ -123,18 +123,18 @@
 3. Podman 설치 → 컨테이너 4개 다시 만들기 (명령은 `server-ci-binding.md`에 기록. Zot은 네트워크 두 개 연결 주의)
 4. Nginx: server-dns에서 Ansible `proxy.yml` 실행
 5. Jenkins 다시 설정:
-   - `buildah` 라벨 에이전트 [확인 필요: 지금 어떻게 구성돼 있는지]
+   - `buildah` 라벨 에이전트: server-ci 안의 `jenkins-agent` 사용자(`/home/jenkins-agent`)로 돎 (12-20 확인). 새 서버에도 이 사용자와 buildah·sonar-scanner를 다시 설치. Jenkins와 연결하는 방식 [확인 필요]
    - 도구 `sonar-scanner`, SonarQube 서버 `sonarqube` 연결
    - ③에서 새로 만든 키 4개 이상 등록
    - 파이프라인 작업 만들기 (Jenkinsfile이 앱 저장소에 있어서 저장소만 연결하면 됨)
-   - **다음 빌드 번호를 옛 마지막 번호보다 크게** 설정. 이미지 태그가 `jenkins-빌드번호`라서, 1번부터 다시 시작하면 옛 태그와 헷갈림
+   - **다음 빌드 번호를 옛 마지막 번호보다 크게** 설정. 이미지 태그가 `jenkins-빌드번호`라서, 1번부터 다시 시작하면 옛 태그와 헷갈림 (12-20 기준 마지막 jenkins-59)
 
 ### ⑤ 데이터 (1~2시간 + 전체 빌드 시간)
 
 | 데이터 | 방법 |
 |---|---|
 | Gitea 코드 (앱 저장소, aim-deploy 등) | 백업이 없어서 **팀원 PC의 git 사본**에서 다시 올림. 두 명 이상의 사본에서 최신 커밋이 같은지 비교해, 감염 뒤 몰래 바뀐 커밋이 없는지 확인. 이슈·PR·설정은 잃음 |
-| Zot 이미지 | 옛 이미지는 **믿지 않고 버림**. 빈 Zot에서 시작해 Jenkins를 `FORCE_REBUILD=true`(+ `PUSH_MODEL_REGISTER=true`)로 한 번 돌리면 이미지 7개가 깨끗한 코드에서 다시 만들어지고, aim-deploy 태그도 자동으로 바뀜 |
+| Zot 이미지 | 옛 이미지는 **믿지 않고 버림**. 빈 Zot에서 시작해 Jenkins를 `FORCE_REBUILD=true`(+ `PUSH_MODEL_REGISTER=true`)로 한 번 돌리면 이미지 7개가 깨끗한 코드에서 다시 만들어지고, aim-deploy 태그도 자동으로 바뀜. 기본 이미지와 패키지는 인터넷(Docker Hub, PyPI 등)에서 다시 받음 |
 | Jenkins 빌드 기록 | 잃음. 서비스에는 지장 없음 |
 | SonarQube 기록 | 잃음. 서비스에는 지장 없음 |
 
@@ -158,6 +158,7 @@
 | 3 | 이미지 태그에 **커밋 해시**를 넣기 | 빌드 번호를 맞출 필요가 없어짐 | 30분 |
 | 4 | **복구 리허설** 한 번 | 추정이 아니라 실제 시간을 말할 수 있음 | 반나절 |
 | 5 | (보안) Zot을 HTTPS로, 이미지 서명 확인 | 지금은 `--tls-verify=false`로 주고받음. 바꿔치기한 이미지를 배포 전에 걸러냄 (OWASP CI/CD 위험 9번 "산출물 무결성 검증 부족") | 1일 이상 |
+| 6 | (보안) 기본 이미지를 digest로 고정, 패키지 해시 확인 (요약본 11장 #11) | 빌드가 받는 것이 몰래 바뀌어도 빌드가 실패해 알 수 있음 | 1~2시간 |
 
 ---
 
@@ -165,9 +166,9 @@
 
 | # | 항목 | 누가 |
 |---|---|---|
-| 1 | Containerfile들의 `FROM`·`RUN` 줄, `sonarscripts/coverage.sh` 내용 (빌드 중 밖에서 무엇을 받는지 → 발표 대본 ③) | 발표자 (앱 저장소) |
+| 1 | ~~빌드 중 밖에서 무엇을 받는지~~ → 완료 (12-20 빌드 기록: Docker Hub 기본 이미지, Debian 패키지, 파이썬 패키지 40개) | — |
 | 2 | Jenkins에 저장된 키 전체 목록 (이름·종류만) | CI 담당 팀원 |
-| 3 | `buildah` 에이전트 구성 방식 | CI 담당 팀원 |
+| 3 | `buildah` 에이전트가 Jenkins와 연결하는 방식 (server-ci 안의 `jenkins-agent`로 도는 것은 12-20 확인) | CI 담당 팀원 |
 | 4 | Argo CD가 aim-deploy를 자동 동기화하는지 | 쿠버네티스 담당 팀원 |
 | 5 | 최근 전체 빌드(`FORCE_REBUILD`) 시간 | Jenkins 화면 |
 | 6 | NHN: 실행 중 보안 그룹 교체, 스냅샷, 고정 IP 지정 | NHN 콘솔 |
