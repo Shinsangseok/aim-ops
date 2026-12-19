@@ -1,5 +1,7 @@
 # 작업 현황 / TODO
 
+> 저장소 이름: `aim-ops` (12-19까지 `aim-vpn`). VPN만이 아니라 인프라·운영 전체 기록이라 이름 변경.
+
 ## 완료 (2026-12-14)
 - [x] server-vpn 생성 (Rocky 9, Service-public, FIP), sg-vpn (UDP 51820 전체, TCP 22 Bastion 사설 IP만)
 - [x] DuckDNS `vpn-aimw.duckdns.org` → server-vpn FIP
@@ -52,13 +54,14 @@
 - [x] B. server-dns `aimw.duckdns.org` → 10.10.1.52 (`dns.yml`)
 - [x] C. 프론트 PR #5에 1217b 반영 후 병합
 - [x] D. 이전 방식(admin.aim.internal, `admin-vpn-route`) 정리 (12-17 완료)
-- [ ] Keycloak 때 백엔드 `/api/admin/` `aim-admin` 검사
+- [x] Keycloak 때 백엔드 `/api/admin/` `aim-admin` 검사 (12-18 백엔드 병합)
 
 ## Keycloak (2026-12-17)
 - `/login` 프론트 로그인 입구(공개), `/keycloak/realms/` 로그인 화면(공개), `/keycloak/admin/` 관리 콘솔(VPN만). `docs/keycloak.md`
-- [ ] server-lb `/keycloak` 줄 (`lb.yml`)
-- [ ] Keycloak 담당: 경로 `/login` → `/keycloak` 변경, HTTPRoute
-- [ ] 프론트 `keycloakConfig.js` url 입력
+- [x] server-lb `/keycloak` 줄 (`lb.yml`, 12-17)
+- [x] 경로 `/login` → `/keycloak` 변경, HTTPRoute (12-18 aim-deploy 병합)
+- [x] 프론트 `keycloakConfig.js` url 입력 (12-17)
+- [x] 12-19부터 Keycloak도 우리가 관리. 운영 메모 `docs/keycloak-ops.md`
 
 ## Keycloak용 MySQL (2026-12-17)
 - 공용 MySQL에 `keycloak` DB·전용 계정(REQUIRE SSL, 최대 30연결)·SAN 인증서(기존 CA로 서명). 백엔드는 TLS 안 써서 영향 없음. `docs/keycloak-db.md`
@@ -125,24 +128,12 @@
 - [ ] dns-labs README에 "Infra DNS는 BIND9로 이전" 기록 (커밋 여부 확인)
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
-- [x] 저장소 private 전환 (12-18)
-- [ ] server-dns 읽기 전용 Deploy key → `git remote set-url` → `git pull` 확인 (`docs/deploy-key.md`)
+- [x] 저장소 private 전환 (12-19), 이름 `aim-vpn` → `aim-ops`
+- [ ] 읽기 전용 Deploy key (private라 서버에서 `git pull` 하려면 필요. server-dns 한 곳만 있으면 됨)
 - [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http). 12-17 점검: server-ci에는 Envoy 경유 블록 없음, Envoy 경로는 server-lb→30336으로 이미 HTTPS (`docs/internal-proxy.md` "내부 HTTPS 점검")
 - [x] 팀원 피어 발급 및 1:1 전달 (12-15)
 - [ ] VPN 클라이언트끼리 통신 차단(nftables), 필요 시 사용자별 접근 제한
 - [ ] 다이어그램 정리: 검은 박스 예시 IP, `*.example.com` 라벨, 외부 개발자 경로(VPN 경유), Bastion 추가
-
-## DNS 보안 PoC · DNS 비상 대비 (2026-12-18)
-- 문서: `docs/dns-security/` (요약본 v4, 시연 시안), `docs/dns-down.md` (DNS 장애 비상 메모), `docs/deploy-key.md`
-- 시나리오 A′ 확정: 내부 감염(front 파드) → 무작위 이름 폭주 → BIND 마비 → 감염 파드만 차단 → 복구 확인. 외부 DDoS는 예상 질문으로
-- 실험 환경만 사용. 운영 server-dns·운영 k8s에는 장애를 일으키지 않음
-- [ ] 실험 VM 3대 위치(새 서브넷 / 별도 VPC)·사양 결정
-- [ ] 외부 AI API 키, 관제 VM의 외부 HTTPS·587 가능 여부
-- [ ] 어떤 VM이 BIND를 직접 쓰는지 확인 (`nmcli -g IP4.DNS device show`)
-- [ ] server-lb → Envoy 설정 사본을 저장소에 보관 (`sudo nginx -T`)
-- [ ] 팀원 Collaborators 초대 (비공개 전환으로 문서 열람에 필요)
-- [ ] `ansible/README.md`의 `git clone https://…` 안내를 비공개 기준으로 수정
-- [ ] (개선 과제) 보조 DNS: 같은 `dns.yml`, WireGuard `DNS` 2개, CoreDNS 전달 2개(k8s 담당 승인). 약 반나절
 
 ## 운영 메모
 - 학원 규칙: 18시 이후 VM 정지. server-vpn은 `wg-quick@wg0` enabled 상태라 시작만 하면 VPN 자동 복구
@@ -159,3 +150,31 @@
 - [x] E. 관리자 메뉴 "모니터링" (jenkins-38), SonarQube 정규식 수정
 - [x] server-ci `grafana.aim.internal` 301, `/api/` 직접 (`proxy.yml`)
 - [x] DB 조회 전용 접속(DBeaver, 터널) `docs/db-readonly.md`
+
+## 관리자 기능 (2026-12-18 ~ 12-19)
+- [x] 관리자 작업 기록(승인·거절) + 사용자 활동 기록(업로드·추론 등), 1년 후 자동 삭제. 흐름 `docs/activity-log-flow.md`
+- [x] 처리자·대상 아이디 표시, 출발지 `IP (VPN)`, 업로드·추론 상세 팝업, 구간 지정 제외 (12-19)
+- [x] 회원 탈퇴 (Keycloak 기본 기능, 문구 "계정 정보 삭제") `docs/keycloak-ops.md`
+- [x] Keycloak 이벤트 실제 IP (`KC_PROXY_TRUSTED_ADDRESSES`) `docs/keycloak-ops.md`
+- [x] 가입 알림 메일 (Gmail `aim.cnc.noreply`, 1분 주기) `docs/signup-mail.md`
+- [x] 보관 기간 기준 `docs/data-retention.md`
+- 하루 요약: `docs/worklog-1219.md`
+
+## 12-19 이후 남은 일
+| 우선 | 할 일 | 비고 |
+|---|---|---|
+| 12-20 | 메일 템플릿 3종 + 승인·거절 시 가입자 메일 | `docs/signup-mail.md` 5번 |
+| 정리 | 테스트 계정 정리 (`testadmin1`, 메일 테스트 계정) | Keycloak 콘솔(VPN) |
+| 정리 | 다른 Google 계정에 잘못 만든 앱 비밀번호 삭제 | |
+| 정리 | `keycloak-config` ConfigMap의 `KC_PROXY_TRUSTED_ADDRESSES` 값 맞추기 | 지금은 Deployment env가 덮어씀 |
+| 보안 | server-lb `X-Forwarded-For` 위조 가능 여부 확인 → `$remote_addr`로 덮어쓰기 검토 | Keycloak·백엔드 기록 IP 모두 영향 |
+| 보안 | NetworkPolicy: Keycloak 8443은 Envoy만 | k8s 담당 협의 |
+| 보안 | MySQL `root`@`%` → localhost (먼저 백업 전용 계정 + CronJob 변경) | |
+| 보안 | 서버 저장소 Deploy key (위 "남은 작업") | |
+| 나중 | OpenBao 비밀 관리, 관리자 화면 로그인 기록 탭, Grafana Keycloak SSO | |
+
+## 저장소 이름 변경 (12-19)
+- GitHub가 옛 주소(`aim-vpn`)를 새 주소로 넘겨 주지만, 서버의 원격 주소도 바꿔 둔다. 서버 폴더 이름 `~/aim-vpn-ansible`은 그대로.
+- server-dns 프롬프트 (server-ci·server-vpn 비상용 사본도 같음):
+  `cd ~/aim-vpn-ansible && git remote set-url origin https://github.com/Shinsangseok/aim-ops.git && git remote -v`
+- private라서 `git pull`은 인증이 필요 → Deploy key 만들 때 주소를 `git@github.com:Shinsangseok/aim-ops.git`로 다시 바꾼다.
