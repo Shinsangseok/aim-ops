@@ -26,7 +26,7 @@ CI = config.CI_ROLE
 
 SCENARIOS = {
     "main": {
-        "desc": "기본: server-ci 역할이 무작위 이름 폭주(초당 2,400건, 120초) → 2순위 차단 → 복구 확인 → 기한에 해제",
+        "desc": "기본: server-ci 역할이 랜덤 서브도메인 공격(초당 2,400건, 120초) → 2순위 차단 → 복구 확인 → 기한에 해제",
         "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
         "approve_after": 12, "end": 420,
     },

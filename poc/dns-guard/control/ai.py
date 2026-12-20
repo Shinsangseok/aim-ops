@@ -33,6 +33,7 @@ BLOCK only if one source sends most of the queries.
 
 
 def build_prompt(analysis: dict) -> tuple:
+    """AI에 보낼 글과 고를 수 있는 이름표 목록. 숫자와 이름표만 보내고 주소·서버 이름은 보내지 않는다."""
     ev = analysis["evidence"]
     sources = [c["id"] for c in ev["candidates"]] + ["NONE"]
     data = {
@@ -63,6 +64,7 @@ def parse_answer(raw: str, sources: list):
 
 
 def compare(rule: dict, ans, answered: bool = False) -> dict:
+    """규칙 판단과 AI 답을 비교해 일치 / 불일치(어느 항목) / 답 없음 / 형식 오류 중 하나로."""
     if ans is None and answered:
         return {"status": "BAD_FORMAT", "text": "AI 답 형식 오류(받지 않음) → 규칙 판단으로 진행"}
     if ans is None:
@@ -96,7 +98,8 @@ class _Job:
 
 
 class OllamaAI:
-    """관제 VM 안의 Ollama(127.0.0.1)에 묻는다. [미검증: VM에서 모델 시험 후 확인]"""
+    """관제 VM 안의 Ollama(127.0.0.1)에 묻는다.
+    [모델 시험 전] 12-20 실험에서 호출·답 받기는 됐지만, 답이 맞는지는 아직 시험하지 않았다 (llm-choice.md 5장)."""
 
     name = "ollama"
 
@@ -160,7 +163,7 @@ class FakeAI:
 
     def _memo(self) -> str:
         d = self.memo_data or {}
-        text = ("켠 뒤 %s초에 %s을 탐지했고, 질문의 %s%%가 %s에서 왔습니다. 사람 결정: %s, 복구 확인: %s. "
+        text = ("켠 뒤 %s초에 %s을 탐지했고, 쿼리의 %s%%가 %s에서 왔습니다. 사람 결정: %s, 복구 확인: %s. "
                 "남은 일: %s." % (d.get("detected_at_sec"), d.get("attack"), d.get("source_share_pct", 0),
                                       d.get("source"), d.get("human_decision"), d.get("recovery_check"),
                                       ", ".join(d.get("follow_up", []))))

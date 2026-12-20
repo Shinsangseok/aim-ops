@@ -7,7 +7,7 @@ DATA = {"incident": 1, "detected_at_sec": 69, "ended_at_sec": 516, "duration_sec
         "queries_per_sec_at_detection": 1936, "normal_queries_per_sec": 23, "nonexistent_name_pct": 98,
         "source": "SRC_1", "source_share_pct": 98, "follow_up": ["출처 SRC_1 서버 점검"]}
 FACTS = {"data": DATA, "labels": {"SRC_1": "server-ci 역할(10.10.10.20)"}}
-GOOD = "켠 뒤 69초에 무작위 이름 폭주를 탐지했고 질문의 98%가 SRC_1에서 왔습니다. 초당 1,936건이었고 약 7분 뒤 끝났습니다."
+GOOD = "켠 뒤 69초에 랜덤 서브도메인 공격을 탐지했고 쿼리의 98%가 SRC_1에서 왔습니다. 초당 1,936건이었고 약 7분 뒤 끝났습니다."
 
 
 class MemoCheckTest(unittest.TestCase):
@@ -36,8 +36,8 @@ class MemoCheckTest(unittest.TestCase):
 
     def test_prompt_labels_carry_units(self):
         p = memo.prompt_data(DATA)
-        self.assertEqual(p["탐지 때 DNS 질문 수"], "초당 1936건")
-        self.assertEqual(p["없는 이름(NXDOMAIN) 응답 비율"], "98%")
+        self.assertEqual(p["탐지 때 DNS 쿼리 수"], "초당 1936건")
+        self.assertEqual(p["NXDOMAIN(없는 도메인) 응답 비율"], "98%")
 
     def test_prompt_has_no_address(self):
         self.assertNotIn("10.10.10.20", memo.build_prompt(DATA))

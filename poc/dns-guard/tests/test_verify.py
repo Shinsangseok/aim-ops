@@ -30,7 +30,7 @@ class VerifyTest(unittest.TestCase):
         stats = {"nx_rate": 1.0}
         r = verify.checks("10.10.10.20", 100, 5000, {"10.10.1.77": 10}, stats, 0.5, probes, blocked_rate=2400)
         self.assertTrue(all(c["ok"] for c in r))
-        # 12-20 실측: 폭주가 이미 멈추고 평소 질문(초당 20건)만 막히면 ① 실패
+        # 12-20 실측: 폭주가 이미 멈추고 정상 쿼리(초당 20건)만 막히면 ① 실패
         r = verify.checks("10.10.10.20", 100, 546, {}, stats, 0.5, probes, blocked_rate=20)
         self.assertFalse(r[0]["ok"])
         self.assertTrue(r[1]["ok"] and r[2]["ok"])

@@ -11,6 +11,8 @@ import time
 
 
 class Audit:
+    """감사 로그. 지우거나 고치는 함수는 없다 (추가만)."""
+
     def __init__(self, db_path: str, record_path: str, run_info: dict):
         self.lock = threading.Lock()
         self.db = sqlite3.connect(db_path, check_same_thread=False)
@@ -28,6 +30,7 @@ class Audit:
         self.rec.flush()
 
     def event(self, t: float, incident, kind: str, actor: str, data: dict) -> dict:
+        """판단·조치 한 건: 언제(t, wall), 어느 사건, 무엇(kind), 누가(actor), 내용(data). SQLite와 JSONL 둘 다."""
         wall = time.strftime("%Y-%m-%d %H:%M:%S")
         row = {"type": "event", "t": round(t, 1), "wall": wall, "incident": incident,
                "kind": kind, "actor": actor, "data": data}
@@ -41,6 +44,7 @@ class Audit:
         return row
 
     def tick(self, row: dict) -> None:
+        """2초마다의 숫자 한 줄 (실행 기록 파일에만. 발표 화면이 그래프로 다시 그림)."""
         with self.lock:
             self._write({"type": "tick", **row})
 

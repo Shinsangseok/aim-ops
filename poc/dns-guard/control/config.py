@@ -34,7 +34,7 @@ CONSECUTIVE = 2              # 이상 판정 연속 횟수
 BLOCK_TTL_SEC = 300          # 차단 기한 5분
 MAX_BLOCK_TTL_SEC = 900      # 연장 포함 최대 15분
 RECHECK_BEFORE_SEC = 60      # 만료 1분 전 재확인
-RECHECK_FLOOD_QPS = 200.0    # 재확인 때 막힌 질문이 초당 이만큼 이상이면 "폭주 계속" (차단된 서버의 평소 질문은 무시)
+RECHECK_FLOOD_QPS = 200.0    # 재확인 때 막힌 쿼리가 초당 이만큼 이상이면 "폭주 계속" (차단된 서버의 정상 쿼리 초당 20건은 무시)
 VERIFY_HOLD_SEC = 10         # 복구 기준 유지 시간
 VERIFY_TIMEOUT_SEC = 60      # 이 안에 통과 못 하면 "운영자 판단 필요"
 AI_TIMEOUT_SEC = 25          # AI 답 대기 한도
@@ -42,19 +42,21 @@ MEMO_TIMEOUT_SEC = 90        # 사건이 끝난 뒤 인계 메모 초안 대기 
 MEMO_MAX_TOKENS = 400        # 메모 길이 한도
 
 # ---- 탐지 기준 (요약본 4-6) ----
-QPS_FACTOR = 3.0             # 평소의 3배 이상
+QPS_FACTOR = 3.0             # 쿼리 수(QPS)가 베이스라인(평소 값)의 3배 이상
 QPS_MIN = 200.0              # 그리고 최소 초당 200건
-NX_RATIO_MIN = 0.5           # "없는 이름" 비율 50% 이상
-SOURCE_SHARE_MIN = 0.5       # 한 출발지가 절반 이상이면 후보
-BASELINE_LEARN_SEC = 20      # 시작 후 이 시간 동안은 "평소" 값만 배움 (탐지 안 함)
+NX_RATIO_MIN = 0.5           # NXDOMAIN("그런 도메인 없음" 응답) 비율 50% 이상
+SOURCE_SHARE_MIN = 0.5       # 한 출발지가 쿼리의 절반 이상이면 차단 후보
+BASELINE_LEARN_SEC = 20      # 시작 후 이 시간 동안은 베이스라인만 배움 (탐지 안 함)
 
 # ---- 복구 확인 (요약본 4-8) ----
+# 정상 조회 확인(프로브): 관제 VM이 2초마다 아래 내부 도메인을 실험 DNS에 직접 조회한다.
+# 1초 안에 답(주소)이 오면 성공. 화면의 "6/6"은 6개 중 성공한 수, ms는 성공한 조회의 평균 응답 시간.
 PROBE_NAMES = [
     "gitea.aim.internal", "jenkins.aim.internal", "zot.aim.internal",
     "sonar.aim.internal", "grafana.aim.internal", "argocd.aim.internal",
 ]
-PROBE_OK_MIN = 0.99          # 정상 사용자 조회 성공률
-NX_RECOVER_FACTOR = 2.0      # "없는 이름" 수가 평소의 2배 이하
+PROBE_OK_MIN = 0.99          # 정상 조회 확인(프로브) 성공률: 6개 중 6개
+NX_RECOVER_FACTOR = 2.0      # 초당 NXDOMAIN 수가 베이스라인의 2배 이하
 NX_RECOVER_FLOOR = 5.0       # 평소가 0에 가까워도 초당 5건까지는 정상으로 봄
 LATENCY_RECOVER_MS = 100.0   # 응답 시간 이 값 이하
 

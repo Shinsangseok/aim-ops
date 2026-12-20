@@ -5,7 +5,7 @@ from . import config
 
 # 미리 정한 대응 목록. 이 밖의 조치는 만들 수 없다.
 ACTIONS = {
-    "LIMIT_ALL": "모든 출발지의 질문 제한",
+    "LIMIT_ALL": "모든 출발지의 쿼리 제한",
     "BLOCK_SRC": "출발지 하나만 기한 차단",
     "WATCH": "지켜보기 (조치 없음)",
 }
@@ -18,10 +18,10 @@ def analyze(stats: dict, base_qps: float, base_nx: float, cands: list, names: li
 
     if stats["nx_ratio"] >= config.NX_RATIO_MIN:
         attack = "RANDOM_SUBDOMAIN"
-        attack_ko = "무작위 이름 폭주 의심"
+        attack_ko = "랜덤 서브도메인 공격 의심"   # 없는 도메인을 마구 물어 DNS를 지치게 함 (Water Torture)
     else:
         attack = "VOLUME"
-        attack_ko = "질문 양 폭주 의심"
+        attack_ko = "대량 쿼리 공격 의심"        # 있는 도메인이라도 양으로 밀어붙임
 
     proposals = [{"rank": 1, "action": "LIMIT_ALL", "target": "ALL", "ttl": config.BLOCK_TTL_SEC,
                   "label": ACTIONS["LIMIT_ALL"]}]
@@ -53,7 +53,7 @@ def analyze(stats: dict, base_qps: float, base_nx: float, cands: list, names: li
 def _summary(attack_ko: str, src1, concentrated: bool) -> str:
     # 한국어 문장은 프로그램이 틀에 채운다 (AI가 쓰지 않음, llm-choice.md 4-2)
     if concentrated:
-        return "%s, 출처 %s = %s(질문의 %.0f%%)" % (attack_ko, src1["id"], src1["name"], src1["share"] * 100)
+        return "%s, 출처 %s = %s(쿼리의 %.0f%%)" % (attack_ko, src1["id"], src1["name"], src1["share"] * 100)
     if src1:
         return "%s, 한 출발지에 몰리지 않음 (가장 많은 %s도 %.0f%%)" % (attack_ko, src1["id"], src1["share"] * 100)
     return attack_ko

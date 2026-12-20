@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>내부 DNS 침입·장애 관제 — 실제 구성 기반 화면 시안</title>
-<meta name="claude:search" content="우리 구성(server-lb, Envoy Gateway, 쿠버네티스, BIND DNS, server-vpn)을 구역으로 묶어 그린 보안 관제 화면 시안(v5 단순화)입니다. 감염된 빌드 서버(server-ci)가 없는 이름을 대량으로 질문해 내부 DNS를 마비시키는 시나리오를 예시 데이터로 보여 줍니다. 규칙 분석과 AI 교차 확인, 1순위(모든 출발지 질문 제한)를 안전 검사가 막고 2순위(server-ci만 차단)를 승인하는 과정, 복구 확인 3가지와 후속 조치(담당자 인계·격리, 차단 남은 시간)가 한 화면에 나옵니다.">
+<meta name="claude:search" content="우리 구성(server-lb, Envoy Gateway, 쿠버네티스, BIND DNS, server-vpn)을 구역으로 묶어 그린 보안 관제 화면 시안(v5 단순화)입니다. 감염된 빌드 서버(server-ci)가 없는 도메인을 대량으로 조회해 내부 DNS를 마비시키는 시나리오를 예시 데이터로 보여 줍니다. 규칙 분석과 AI 교차 확인, 1순위(모든 출발지 쿼리 제한)를 안전 검사가 막고 2순위(server-ci만 차단)를 승인하는 과정, 복구 확인 3가지와 후속 조치(담당자 인계·격리, 차단 남은 시간)가 한 화면에 나옵니다.">
 <style>
 :root{
   color-scheme: dark;
@@ -124,8 +124,8 @@ button.next.green{background:#0f2e14;border-color:var(--good)}
         <div id="cy"></div>
         <canvas id="dots"></canvas>
         <div id="legend">
-          <span><span class="dot" style="background:var(--good)"></span>정상 이름 질문</span>
-          <span><span class="dot" style="background:var(--critical)"></span>공격 질문</span>
+          <span><span class="dot" style="background:var(--good)"></span>정상 쿼리</span>
+          <span><span class="dot" style="background:var(--critical)"></span>공격 쿼리</span>
           <span>✖ BIND 앞에서 차단</span>
           <span><span class="dash"></span>점선 = 구성 표시 (실험에 없음)</span>
         </div>
@@ -133,14 +133,14 @@ button.next.green{background:#0f2e14;border-color:var(--good)}
     </div>
     <div id="chart" class="panel">
       <div id="charthead">
-        <div class="ptitle">BIND DNS 초당 질문 수 · 최근 2분</div>
+        <div class="ptitle">BIND DNS 초당 쿼리 수 · 최근 2분</div>
         <span class="tag">예시 데이터(시뮬레이션)</span>
         <div class="lg">
-          <span><i style="background:var(--s1)"></i>BIND가 받은 질문</span>
-          <span><i style="background:var(--s2)"></i>그중 없는 이름</span>
+          <span><i style="background:var(--s1)"></i>BIND가 받은 쿼리</span>
+          <span><i style="background:var(--s2)"></i>그중 NXDOMAIN</span>
         </div>
       </div>
-      <svg id="svg" viewBox="0 0 1196 142" preserveAspectRatio="none" aria-label="BIND DNS 초당 질문 수 그래프"></svg>
+      <svg id="svg" viewBox="0 0 1196 142" preserveAspectRatio="none" aria-label="BIND DNS 초당 쿼리 수 그래프"></svg>
     </div>
   </div>
 
@@ -153,7 +153,7 @@ button.next.green{background:#0f2e14;border-color:var(--good)}
   </div>
 
   <div id="buttons">
-    <button id="bAttack"><span class="bt">⚡ 장애 발생</span><span class="bs">감염된 server-ci가 없는 이름을 초당 2,400건 질문</span></button>
+    <button id="bAttack"><span class="bt">⚡ 장애 발생</span><span class="bs">감염된 server-ci가 없는 도메인을 초당 2,400건 조회</span></button>
     <button id="bApprove"><span class="bt">✔ 해결 (승인)</span><span class="bs">안전 검사를 통과한 대체안(server-ci만 차단)</span></button>
     <button id="bUnblock"><span class="bt">↺ 차단 해제</span><span class="bs">잘못 막았을 때 즉시 풀기</span></button>
     <button id="bReset"><span class="bt">⟲ 시연 초기화</span><span class="bs">공격 중지 · 차단 해제 · 사건 닫기</span></button>
@@ -203,7 +203,7 @@ const SPEED = Math.min(10, Math.max(0.5, parseFloat(params.get("speed") || "1"))
 const TICK = 0.5, ATTACK_QPS = 2400, ATTACK_MAX = 120, BLOCK_TTL = 300, HOLD = 10;
 const BIND_CAP = 1500;   // 실험용 BIND의 처리 한계(예시). 작은 공격량으로 장애를 재현하려고 일부러 낮춘다고 가정
 const AI_SEC = 12, AI_LIMIT = 25;   // AI 응답 시간(예시)과 기다리는 한도. 한도 안에 답이 없으면 규칙 판단으로 진행
-const NORMAL = {vpn:40, inf:3};     // 평소 초당 질문 수(예시): 정상 사용자 역할 / 감염 전의 server-ci 역할
+const NORMAL = {vpn:40, inf:3};     // 평소 초당 쿼리 수(예시): VPN 사용자 쪽 / 감염 전의 server-ci 역할
 const C = {good:"#0aac23", warning:"#fbb315", serious:"#f18a59", critical:"#dc3c3d", blocked:"#6e6e6e",
            idle:"#3a3a3a", text:"#efefef", text2:"#9c9c9c", grid:"#303030", axis:"#474747", s1:"#338ced", s2:"#e76624",
            node:"#232323", struct:"#5a5a5a"};
@@ -211,18 +211,18 @@ const STEPS = ["● 정상", "⚠ 이상 감지", "◎ 분석·안전 검사", "
 const PHASE_STEP = {NORMAL:0, DETECTED:1, ANALYZING:2, POLICY:2, PENDING:3, EXECUTING:4, VERIFYING:4, VERIFY_FAILED:4, RESOLVED:5};
 // 안전 검사: 분석이 미리 정한 대응 목록에서 효과가 큰 순서로 낸 대응안을 검사. 1순위가 막히면 2순위를 검사
 const SAFETY = [
-  {k:"head", t:"1순위: 모든 출발지의 질문 제한", d:""},
-  {k:"ok",   t:"허용된 대응 종류인가?", d:"질문 제한"},
+  {k:"head", t:"1순위: 모든 출발지의 쿼리 제한", d:""},
+  {k:"ok",   t:"허용된 대응 종류인가?", d:"쿼리 제한"},
   {k:"no",   t:"영향 범위가 좁은가?", d:"팀원·서버 전체가 막힘"},
   {k:"head", t:"2순위: SRC_1(server-ci)만 차단", d:""},
-  {k:"ok",   t:"탐지된 후보인가?", d:"SRC_1 = 질문의 98%"},
+  {k:"ok",   t:"탐지된 후보인가?", d:"SRC_1 = 쿼리의 98%"},
   {k:"ok",   t:"보호 대상이 아닌가?", d:"관리망·VPN·관제 아님"},
   {k:"ok",   t:"차단 기한이 있는가?", d:"5분 · 자동 해제"},
 ];
 const VERIFY = [
-  "server-ci 질문이 BIND 앞에서 막힘",
-  "BIND 숫자(없는 이름·응답 시간) 평소 수준",
-  "정상 사용자의 내부 이름 6개 조회 성공",
+  "server-ci 쿼리가 BIND 앞에서 막힘",
+  "BIND 숫자(NXDOMAIN·응답 시간) 평소 수준",
+  "정상 조회 확인: 내부 도메인 6개 조회 성공",
 ];
 
 const noise = a => (Math.random() - 0.5) * 2 * a;
@@ -251,28 +251,28 @@ function log(text, level) { S.log.unshift({tm:now(), text, level}); if (S.log.le
 function setPhase(p) { S.phase = p; S.phaseAt = S.t; }
 const threshold = () => Math.max(200, S.baseline * 3);
 
-// ───────── 예시 데이터를 만드는 시뮬레이터 (구축 뒤에는 실험 기록: BIND 통계·질문 기록으로 대체) ─────────
+// ───────── 예시 데이터를 만드는 시뮬레이터 (구축 뒤에는 실험 기록: BIND 통계·쿼리 기록으로 대체) ─────────
 function tick() {
   S.t += TICK;
   const t = S.t;
   if (S.attack.active && t - S.attack.start >= ATTACK_MAX) { S.attack.active = false; log("실험 공격 자동 종료 (최대 120초 제한)", "info"); }
   for (const k in NORMAL) S.q[k] = Math.max(0, NORMAL[k] + noise(NORMAL[k] * 0.15));
   S.atkQps = S.attack.active ? Math.max(0, ATTACK_QPS * Math.min(1, (t - S.attack.start) / 3) + noise(40)) : 0;
-  // 만료 1분 전 재확인: 막힌 질문이 아직 들어오면 연장을 제안(사람 승인, 최대 15분), 없으면 예정대로 해제
+  // 만료 1분 전 재확인: 막힌 쿼리가 아직 들어오면 연장을 제안(사람 승인, 최대 15분), 없으면 예정대로 해제
   if (S.blocked && S.recheck === null && t - S.blockAt >= BLOCK_TTL - 60) {
     S.recheck = S.atkQps > 0 ? "still" : "clear";
-    if (S.recheck === "still") log("만료 1분 전 재확인: 막힌 질문이 계속 들어옴 → 연장 제안 (승인 필요, 최대 15분)", "warning");
-    else log("만료 1분 전 재확인: 막힌 질문 없음 → 예정대로 해제", "info");
+    if (S.recheck === "still") log("만료 1분 전 재확인: 막힌 쿼리가 계속 들어옴 → 연장 제안 (승인 필요, 최대 15분)", "warning");
+    else log("만료 1분 전 재확인: 막힌 쿼리 없음 → 예정대로 해제", "info");
   }
   if (S.blocked && t - S.blockAt >= BLOCK_TTL) { S.blocked = false; log("차단 기한(5분) 만료 → 자동 해제", "info"); }
-  // 차단 중에는 감염 서버의 질문 전부(공격 + 평소 질문)가 BIND 앞에서 막힘
+  // 차단 중에는 감염 서버의 쿼리 전부(공격 + 평소 쿼리)가 BIND 앞에서 막힘
   const infQ = S.q.inf + S.atkQps;
   S.arrivedAtk = S.blocked ? 0 : S.atkQps;
   S.droppedRate = S.blocked ? infQ : 0;
   S.blockedTotal += S.droppedRate * TICK;
   const normalSum = S.q.vpn + (S.blocked ? 0 : S.q.inf);
   S.total = normalSum + S.arrivedAtk;
-  S.nx = normalSum * 0.02 + S.arrivedAtk;                                    // 평소 없는 이름 비율 약 2%
+  S.nx = normalSum * 0.02 + S.arrivedAtk;                                    // 평소 NXDOMAIN 비율 약 2%
   S.success = S.total <= BIND_CAP ? 99.9 : Math.min(99.9, 100 * BIND_CAP / S.total);
   S.latency = S.total <= BIND_CAP ? 3 + noise(0.4) : 3 + (S.total - BIND_CAP) / BIND_CAP * 400;
   push(S.winTotal, S.total, 20); push(S.winNx, S.nx, 20);                    // 10초 구간
@@ -294,7 +294,7 @@ function evaluate() {
              nxShare:Math.round(100 * S.avgNx / S.avgTotal), aiSec:null, aiOk:false};
     S.checks = [false,false,false]; S.safety = 0; S.holdStart = null;
     setPhase("DETECTED");
-    log(`이상 감지: BIND 질문 평소의 약 ${S.inc.ratio}배, 그중 ${S.inc.nxShare}%가 없는 이름 · 출발지 SRC_1이 98%`, "critical");
+    log(`이상 감지: BIND 쿼리가 평소의 약 ${S.inc.ratio}배, 그중 ${S.inc.nxShare}%가 NXDOMAIN · 출발지 SRC_1이 98%`, "critical");
   }
 }
 
@@ -304,7 +304,7 @@ function aiStep() {
   const el = S.t - S.inc.detectAt;
   if (el >= AI_SEC) {
     S.inc.aiSec = AI_SEC; S.inc.aiOk = true;
-    log(`AI 판단 일치: 무작위 이름 폭주 · 2순위(SRC_1만 차단)에 동의 · 응답 ${AI_SEC}초`, "good");
+    log(`AI 판단 일치: 랜덤 서브도메인 공격 · 2순위(SRC_1만 차단)에 동의 · 응답 ${AI_SEC}초`, "good");
   } else if (el >= AI_LIMIT) {
     S.inc.aiSec = AI_LIMIT; S.inc.aiOk = false;
     log("AI 응답 없음 → 규칙 판단으로 진행", "warning");
@@ -315,7 +315,7 @@ function phaseStep() {
   const el = S.t - S.phaseAt;
   switch (S.phase) {
     case "DETECTED":
-      if (el >= 1) { setPhase("ANALYZING"); log("규칙 분석: 무작위 이름 폭주 의심 · 출처 SRC_1(server-ci) → AI에 숫자 요약 전송 (주소는 가명)", "info"); }
+      if (el >= 1) { setPhase("ANALYZING"); log("규칙 분석: 랜덤 서브도메인 공격 의심 · 출처 SRC_1(server-ci) → AI에 숫자 요약 전송 (주소는 가명)", "info"); }
       break;
     case "ANALYZING":
       if (el >= 1.5) setPhase("POLICY");
@@ -323,12 +323,12 @@ function phaseStep() {
     case "POLICY":
       if (S.safety < SAFETY.length && el >= 0.5 * (S.safety + 1)) {
         S.safety++;
-        if (S.safety === 3) log("안전 검사: 1순위(모든 출발지 질문 제한) 거부 — 팀원·서버 전체의 이름 조회가 막힘", "warning");
+        if (S.safety === 3) log("안전 검사: 1순위(모든 출발지 쿼리 제한) 거부 — 팀원·서버 전체의 DNS 조회가 막힘", "warning");
       }
       if (S.safety >= SAFETY.length && S.inc.aiSec !== null) { setPhase("PENDING"); log("2순위(server-ci만 차단) 통과 → 운영자 승인 대기", "warning"); }
       break;
     case "EXECUTING":
-      if (el >= 1) { S.blocked = true; S.blockAt = S.t; S.recheck = null; S.holdStart = null; setPhase("VERIFYING"); log("차단 실행: 실험 DNS 앞에서 SRC_1(server-ci) 질문 차단, 기한 5분", "good"); }
+      if (el >= 1) { S.blocked = true; S.blockAt = S.t; S.recheck = null; S.holdStart = null; setPhase("VERIFYING"); log("차단 실행: 실험 DNS 앞에서 SRC_1(server-ci) 쿼리 차단, 기한 5분", "good"); }
       break;
     case "VERIFYING": {
       const c = S.checks;
@@ -340,7 +340,7 @@ function phaseStep() {
         if (S.t - S.holdStart >= HOLD) {
           S.inc.resolvedAt = S.t; setPhase("RESOLVED");
           log("복구 확인 완료: 3개 기준을 10초 동안 유지", "good");
-          log("인계: server-ci 담당자에게 근거 전달(출처·시각·질문 수) → 격리·교체 요청 (사람이 판단)", "info");
+          log("인계: server-ci 담당자에게 근거 전달(출처·시각·쿼리 수) → 격리·교체 요청 (사람이 판단)", "info");
         }
       } else S.holdStart = null;
       if (S.phase === "VERIFYING" && el >= 60) { setPhase("VERIFY_FAILED"); log("복구 확인 실패: 60초 안에 기준 미달 → 운영자 판단 필요", "critical"); }
@@ -355,7 +355,7 @@ $("bAttack").onclick = () => {
   if (S.attack.active) return;
   if (S.phase === "RESOLVED" || S.phase === "VERIFY_FAILED") { setPhase("NORMAL"); S.inc = null; }
   S.attack = {active:true, start:S.t};
-  log("장애 발생: 감염된 server-ci(역할 VM)가 없는 이름을 초당 2,400건 질문 (실험 환경, 최대 120초)", "critical");
+  log("장애 발생: 감염된 server-ci(역할 VM)가 없는 도메인을 초당 2,400건 조회 (실험 환경, 최대 120초)", "critical");
   render();
 };
 $("bApprove").onclick = () => {
@@ -453,7 +453,7 @@ function fitGraph() {
   cy.zoom(1); cy.pan({x:0, y:0});
 }
 
-// 선을 따라 흐르는 점 (Kiali식 표현). 실험 기록이 있는 선에만 그림. 양과 속도는 그 선의 초당 질문 수에서 나옴.
+// 선을 따라 흐르는 점 (Kiali식 표현). 실험 기록이 있는 선에만 그림. 양과 속도는 그 선의 초당 쿼리 수에서 나옴.
 const canvas = $("dots"), ctx = canvas.getContext("2d");
 const P = {}, acc = {}, bursts = [];
 for (const id of DATA_EDGES) { P[id] = []; acc[id] = 0; }
@@ -526,7 +526,7 @@ function drawChart() {
   const yt = lab.find(l => l.k === "tot").y, yn = lab.find(l => l.k === "nx").y;
   g += `<circle cx="${xAt(239)}" cy="${yAt(last.tot)}" r="4" fill="${C.s1}"/><circle cx="${xAt(239)}" cy="${yAt(last.nx)}" r="4" fill="${C.s2}"/>`;
   g += `<text x="${VW - PR + 12}" y="${yt + 5}" fill="${C.text}" font-size="14">BIND ${fmt(last.tot)}건/초</text>`;
-  g += `<text x="${VW - PR + 12}" y="${yn + 5}" fill="${C.text}" font-size="14">없는 이름 ${fmt(last.nx)}건/초</text>`;
+  g += `<text x="${VW - PR + 12}" y="${yn + 5}" fill="${C.text}" font-size="14">NXDOMAIN ${fmt(last.nx)}건/초</text>`;
   if (hoverIdx !== null && h[hoverIdx]) {
     const x = xAt(hoverIdx), d = h[hoverIdx], sec = Math.round((239 - hoverIdx) * TICK);
     const bx = x + 12 + 220 > VW - PR ? x - 232 : x + 12;
@@ -534,7 +534,7 @@ function drawChart() {
     g += `<rect x="${bx}" y="${PT + 2}" width="220" height="70" rx="8" fill="#0b0b0b" stroke="rgba(255,255,255,0.18)"/>`;
     g += `<text x="${bx + 12}" y="${PT + 22}" fill="${C.text2}" font-size="13">${sec}초 전</text>`;
     g += `<circle cx="${bx + 17}" cy="${PT + 39}" r="5" fill="${C.s1}"/><text x="${bx + 30}" y="${PT + 44}" fill="${C.text}" font-size="14">BIND ${fmt(d.tot)}건/초</text>`;
-    g += `<circle cx="${bx + 17}" cy="${PT + 58}" r="5" fill="${C.s2}"/><text x="${bx + 30}" y="${PT + 63}" fill="${C.text}" font-size="14">없는 이름 ${fmt(d.nx)}건/초</text>`;
+    g += `<circle cx="${bx + 17}" cy="${PT + 58}" r="5" fill="${C.s2}"/><text x="${bx + 30}" y="${PT + 63}" fill="${C.text}" font-size="14">NXDOMAIN ${fmt(d.nx)}건/초</text>`;
   }
   g += `<rect x="${PL}" y="${PT}" width="${VW - PL - PR}" height="${VH - PT - PB}" fill="transparent"/>`;
   svg.innerHTML = g;
@@ -553,21 +553,21 @@ function render() {
   const ratio = S.inc ? S.inc.ratio : 0;
   const waitingAi = S.phase === "POLICY" && S.safety >= SAFETY.length && S.inc && S.inc.aiSec === null;
   const SL = {
-    NORMAL:   [C.good, "● 정상 — 내부 DNS(BIND)가 모든 이름 조회를 처리하고 있습니다"],
-    DETECTED: [C.critical, `⚠ 이상 감지 — BIND에 없는 이름 질문이 평소의 약 ${ratio}배 몰립니다`],
+    NORMAL:   [C.good, "● 정상 — 내부 DNS(BIND)가 모든 DNS 조회를 처리하고 있습니다"],
+    DETECTED: [C.critical, `⚠ 이상 감지 — BIND에 없는 도메인 쿼리가 평소의 약 ${ratio}배 몰립니다`],
     ANALYZING:[C.critical, "⚠ 이상 감지 — 규칙 분석이 출처를 찾았고, AI가 교차 확인 중입니다"],
     POLICY:   [C.critical, waitingAi ? "⚠ 이상 감지 — 안전 검사 완료, AI 교차 확인을 기다리는 중입니다" : "⚠ 이상 감지 — 대응안을 안전 규칙으로 검사하고 있습니다"],
-    PENDING:  [C.warning, "⏳ 승인 대기 — '해결'을 누르면 server-ci의 질문만 5분간 막습니다"],
+    PENDING:  [C.warning, "⏳ 승인 대기 — '해결'을 누르면 server-ci의 쿼리만 5분간 막습니다"],
     EXECUTING:[C.warning, "↻ 차단 실행 중"],
     VERIFYING:[C.warning, "↻ 복구 확인 중 — 차단은 실행됐지만 아직 정상 판정 전입니다"],
-    RESOLVED: [C.good, S.blocked ? "✔ DNS 정상 복구 — server-ci의 질문만 BIND 앞에서 막고 있습니다 (격리는 담당자)" : "✔ DNS 정상 복구 — 차단이 풀렸고 서비스는 정상입니다"],
+    RESOLVED: [C.good, S.blocked ? "✔ DNS 정상 복구 — server-ci의 쿼리만 BIND 앞에서 막고 있습니다 (격리는 담당자)" : "✔ DNS 정상 복구 — 차단이 풀렸고 서비스는 정상입니다"],
     VERIFY_FAILED:[C.critical, "✖ 복구 확인 실패 — 운영자 판단이 필요합니다"],
   }[S.phase];
   $("statusline").innerHTML = `<span style="color:${SL[0]}">${SL[1]}</span>`;
 
   // 노드·연결선 데이터
   const health = S.success >= 99 ? "good" : S.success >= 70 ? "warning" : "critical";
-  const affected = S.success < 99;                       // BIND가 버거우면 이름 조회에 기대는 곳이 피해를 봄
+  const affected = S.success < 99;                       // BIND가 버거우면 DNS 조회에 기대는 곳이 피해를 봄
   const detected = !!S.inc;
   const atkOn = S.attack.active;
   const resolved = S.phase === "RESOLVED";
@@ -582,7 +582,7 @@ function render() {
     ing:    ["Envoy Gateway", ["struct", "k8s 입구"]],
     svc:    ["서비스 파드", ["struct", "front · backend 등"]],
     core:   ["CoreDNS", ["struct", affected ? "영향 예상" : "구성 표시"]],
-    inf:    ["server-ci (빌드 서버)", S.blocked ? ["blocked", resolved ? "⛔ 차단 · 격리 대기" : "⛔ 질문 차단 중"] : atkOn ? (detected ? ["critical", "✖ 감염 의심 SRC_1"] : warn("질문 급증")) : ok("정상")],
+    inf:    ["server-ci (빌드 서버)", S.blocked ? ["blocked", resolved ? "⛔ 차단 · 격리 대기" : "⛔ 쿼리 차단 중"] : atkOn ? (detected ? ["critical", "✖ 감염 의심 SRC_1"] : warn("쿼리 급증")) : ok("정상")],
     bind:   ["BIND DNS", health === "good" ? ["good", `✔ 응답 ${Math.max(1, S.latency).toFixed(0)}ms`]
                          : [health, `${health === "critical" ? "✖" : "⚠"} 실패 ${fmt(100 - S.success)}% · ${fmt(S.latency)}ms`]],
   };
@@ -611,7 +611,7 @@ function render() {
   if (S.phase === "NORMAL") {
     ai.innerHTML = `<div class="muted">이상이 감지되면 <b style="color:var(--text)">규칙 분석</b>이 먼저 판단하고,<br>숫자 요약만 AI(관제 서버 안 소형 모델)가 교차 확인합니다.<br>주소는 가명(SRC_1)으로 바꿉니다. 지금은 대기 중입니다.</div>`;
   } else if (S.phase === "DETECTED") {
-    ai.innerHTML = `<div class="muted"><span style="color:var(--text);font-size:21px;font-weight:700" class="spin">⏳ 규칙 분석 중</span><br>보는 숫자: BIND 질문 수, 없는 이름 비율,<br>출발지별 질문 수</div>`;
+    ai.innerHTML = `<div class="muted"><span style="color:var(--text);font-size:21px;font-weight:700" class="spin">⏳ 규칙 분석 중</span><br>보는 숫자: BIND 쿼리 수, NXDOMAIN 비율,<br>출발지별 쿼리 수</div>`;
   } else if (S.phase === "RESOLVED") {
     const inc = S.inc;
     ai.innerHTML = `<div class="tiles">
@@ -625,8 +625,8 @@ function render() {
                  : inc.aiOk ? `<span style="color:var(--good)">✔ 규칙 판단과 일치</span> · ${inc.aiSec}초`
                  : `<span style="color:var(--warning)">⚠ 응답 없음 → 규칙 판단으로 진행</span>`;
     ai.innerHTML = `<div class="kv">
-      <b>판단</b><span>무작위 이름 폭주 의심<span class="pill" style="background:var(--critical);color:#fff">✖ 높음</span></span>
-      <b>출처</b><span>SRC_1 = server-ci · 질문의 98%</span>
+      <b>판단</b><span>랜덤 서브도메인 공격 의심<span class="pill" style="background:var(--critical);color:#fff">✖ 높음</span></span>
+      <b>출처</b><span>SRC_1 = server-ci · 쿼리의 98%</span>
       <b>사전</b><span>MITRE T1499 (서비스 마비)</span>
       <b>AI</b><span>${aiLine}</span></div>`;
   }
@@ -656,9 +656,9 @@ function render() {
   if (done) {
     const left = Math.max(0, BLOCK_TTL - (S.t - S.blockAt)), mm = Math.floor(left / 60), ss = String(Math.floor(left % 60)).padStart(2, "0");
     const blockRow = S.blocked
-      ? `<span class="ic" style="color:var(--text-2)">⛔</span>차단 남은 시간 ${mm}:${ss}<span class="d">${S.recheck === "still" ? "재확인: 아직 들어옴 → 연장 제안" : S.recheck === "clear" ? "재확인: 막힌 질문 없음" : "만료 1분 전 재확인"}</span>`
+      ? `<span class="ic" style="color:var(--text-2)">⛔</span>차단 남은 시간 ${mm}:${ss}<span class="d">${S.recheck === "still" ? "재확인: 아직 들어옴 → 연장 제안" : S.recheck === "clear" ? "재확인: 막힌 쿼리 없음" : "만료 1분 전 재확인"}</span>`
       : `<span class="ic" style="color:var(--good)">✔</span>차단 기한 만료 · 자동 해제<span class="d">격리 여부는 담당자 확인</span>`;
-    $("follow").innerHTML = `<div class="fr"><span class="ic" style="color:var(--good)">✔</span>담당자 인계 — 근거 전달<span class="d">출처·시각·질문 수</span></div>
+    $("follow").innerHTML = `<div class="fr"><span class="ic" style="color:var(--good)">✔</span>담당자 인계 — 근거 전달<span class="d">출처·시각·쿼리 수</span></div>
       <div class="fr"><span class="ic" style="color:var(--warning)">⏳</span>server-ci 격리·교체 — 서버 담당자<span class="d">사람이 판단</span></div>
       <div class="fr">${blockRow}</div>`;
   } else $("follow").innerHTML = "";

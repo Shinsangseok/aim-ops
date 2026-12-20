@@ -1,8 +1,8 @@
 #!/usr/bin/python3
-"""server-ci 역할 VM(10.10.10.20)의 질문 발생기. 이 VM에서만 쓴다.
+"""server-ci 역할 VM(10.10.10.20)의 DNS 쿼리 발생기. 이 VM에서만 쓴다.
 
-  python3 flood.py normal              # 평소: 내부 이름 6개를 초당 20건 [제안값], 계속
-  python3 flood.py attack              # 감염 모드: aim.internal 아래 무작위 이름, 초당 2,400건, 120초
+  python3 flood.py normal              # 평소: 내부 도메인 6개를 초당 20건 [제안값], 계속
+  python3 flood.py attack              # 감염 모드(랜덤 서브도메인 공격): aim.internal 아래 무작위 서브도메인, 초당 2,400건, 120초
 
 안전 장치 (바꾸려면 이 파일을 고쳐야 함. 실행 옵션으로는 못 바꿈):
   - 대상은 실험 DNS 10.10.10.10 하나로 고정
@@ -63,7 +63,7 @@ def run(names_fn, qps, seconds):
         except (BlockingIOError, OSError):
             pass
         time.sleep(0.005)
-    print("보낸 질문 %d건, %.0f초" % (sent, time.monotonic() - start))
+    print("보낸 쿼리 %d건, %.0f초" % (sent, time.monotonic() - start))
 
 
 def main():

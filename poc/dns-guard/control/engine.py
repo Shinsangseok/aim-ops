@@ -1,11 +1,11 @@
 """관제 흐름: 탐지 → 분석 → 안전 검사 → 사람 승인 → 차단 → 복구 확인 → 재확인·해제, 모두 감사 로그.
 
 상태
-  NORMAL            평소. 숫자를 보며 평소 값을 배운다
+  NORMAL            평소. 숫자를 보며 베이스라인(평소 값)을 배운다
   PENDING_APPROVAL  대응안이 안전 검사를 통과해 사람 승인 대기
   VERIFYING         차단 후 복구 확인 중 (60초 한도)
   RECOVERED         복구 확인 통과. 차단은 기한까지 유지
-  PENDING_EXTEND    만료 1분 전 재확인에서 막힌 질문이 계속 → 연장 승인 대기
+  PENDING_EXTEND    만료 1분 전 재확인에서 막힌 쿼리가 계속 → 연장 승인 대기
   NEEDS_OPERATOR    실행할 대응안 없음 / 사람이 거부 / 복구 확인 실패 → 사람이 판단
 
 승인 대기 중 폭주가 10초 넘게 멈추면 승인은 거절하고(멈춘 서버를 막지 않음), 사람이 '사건 종료'로 끝낸다.
@@ -35,6 +35,7 @@ STATE_KO = {
 
 class Engine:
     def __init__(self, clock, source, blocker, ai, audit, injector=None, cfg=config):
+        """clock·source·blocker·ai·injector는 바꿔 끼울 수 있다: 실제(main.py) 또는 가짜(sim.py, 시험)."""
         self.clock, self.source, self.blocker, self.ai = clock, source, blocker, ai
         self.audit, self.injector, self.cfg = audit, injector, cfg
         self.lock = threading.RLock()
@@ -50,6 +51,7 @@ class Engine:
         self.memo_facts = None
 
     def _reset_incident(self):
+        """새 사건이 시작될 때 지난 사건의 판단·차단·확인 값을 비운다 (메모는 여기서 안 지움)."""
         self.cands = []
         self.analysis = None
         self.safety_results = None
@@ -68,15 +70,18 @@ class Engine:
 
     # ------------------------------------------------------------------
     def ev(self, kind: str, data: dict, actor: str = "system", incident=None) -> None:
+        """감사 로그에 한 줄. actor = 누른 사람 이름 또는 system. incident를 주면 그 사건 번호로 남긴다."""
         self.audit.event(self.clock.now(), incident or self.incident or None, kind, actor, data)
 
     def _set(self, state: str, why: str = "") -> None:
+        """상태를 바꾸고, 바뀔 때마다 이유와 함께 감사 로그에 남긴다."""
         if state != self.state:
             self.ev("STATE", {"from": self.state, "to": state, "to_ko": STATE_KO[state], "why": why})
             self.state = state
 
     # ------------------------------------------------------------------
     def tick(self) -> None:
+        """2초마다 한 번: 숫자 읽기 → 판정 → 지금 상태에 맞는 일 → 기록. 읽기가 실패하면 이번 회차는 건너뜀."""
         with self.lock:
             now = self.clock.now()
             try:
@@ -119,6 +124,7 @@ class Engine:
 
     # ---- 탐지 → 분석 → 안전 검사 → (AI 교차 확인 시작) ----
     def _on_detect(self, now, stats, j, src):
+        """이상이 2번 연속이면 새 사건: 후보 → 규칙 분석 → 안전 검사 → AI 교차 확인 요청(답은 기다리지 않음)."""
         self._reset_incident()
         self.incident += 1
         self.times["detected"] = now
@@ -147,6 +153,7 @@ class Engine:
             self._set("NEEDS_OPERATOR", self.need_reason)
 
     def _poll_ai(self, now):
+        """AI 답이 왔는지 본다. 답은 형식 검사 후 규칙 판단과 비교만 하고, 대응안은 바꾸지 않는다."""
         if not self.ai_job or self.ai_result:
             return
         r = self.ai_job.poll(now)
@@ -164,13 +171,14 @@ class Engine:
 
     # ---- 사람의 버튼 ----
     def approve(self, operator: str) -> dict:
+        """승인 버튼: 차단 승인 또는 연장 승인. 폭주가 이미 멈췄으면 거절한다."""
         with self.lock:
             now = self.clock.now()
             if self.state == "PENDING_APPROVAL":
                 q = self._quiet_sec(now)
                 if q is not None and q >= self.cfg.WINDOW_SEC:
-                    # 멈춘 폭주는 막지 않는다: 지금 막으면 그 서버의 평소 질문만 막힘 (12-20 실측)
-                    reason = "폭주가 %d초째 멈춰 있어 차단하지 않음 (지금 막으면 정상 질문만 막힘)" % q
+                    # 멈춘 폭주는 막지 않는다: 지금 막으면 그 서버의 정상 쿼리만 막힘 (12-20 실측)
+                    reason = "폭주가 %d초째 멈춰 있어 차단하지 않음 (지금 막으면 정상 쿼리만 막힘)" % q
                     self.ev("APPROVE_REFUSED", {"reason": reason, "quiet_sec": q}, actor=operator)
                     return {"ok": False, "error": reason}
                 return self._do_block(now, operator)
@@ -179,6 +187,7 @@ class Engine:
             return {"ok": False, "error": "승인할 것이 없음 (%s)" % STATE_KO[self.state]}
 
     def reject(self, operator: str) -> dict:
+        """거부 버튼: 차단 제안을 거부하면 운영자 판단 필요, 연장을 거부하면 기한에 해제."""
         with self.lock:
             if self.state == "PENDING_APPROVAL":
                 self.ev("REJECTED", {"proposal": self.chosen["label"]}, actor=operator)
@@ -192,11 +201,12 @@ class Engine:
             return {"ok": False, "error": "거부할 것이 없음"}
 
     def unblock(self, operator: str) -> dict:
+        """차단 해제 버튼: 풀기 직전 막히던 양을 함께 남긴다 (폭주 중에 풀었는지 나중에 알 수 있게)."""
         with self.lock:
             if not self.block:
                 return {"ok": False, "error": "차단 중인 대상 없음"}
             ip = self.block["ip"]
-            rate = round(self._hits_rising(self.clock.now()) / self.cfg.WINDOW_SEC)   # 풀기 직전 막히던 질문 (초당)
+            rate = round(self._hits_rising(self.clock.now()) / self.cfg.WINDOW_SEC)   # 풀기 직전 막히던 쿼리 (초당)
             try:
                 self.blocker.unblock(ip)
             except Exception as exc:
@@ -228,18 +238,19 @@ class Engine:
             return {"ok": True}
 
     def inject(self, operator: str) -> dict:
-        """미리 정한 장애 하나만: server-ci 역할의 무작위 이름 폭주, 최대 120초."""
+        """미리 정한 장애 하나만: server-ci 역할의 랜덤 서브도메인 공격, 최대 120초."""
         with self.lock:
             if not self.injector:
                 return {"ok": False, "error": "장애 주입기 없음"}
             if self.state != "NORMAL" or self.det.learning(self.clock.now()):
-                return {"ok": False, "error": "평소 상태에서만 (평소 값 배우는 중이면 잠시 뒤)"}
+                return {"ok": False, "error": "평소 상태에서만 (베이스라인 학습 중이면 잠시 뒤)"}
             res = self.injector.start()
-            self.ev("INJECT", {"scenario": "server-ci 역할 무작위 이름 폭주", "max_sec": 120,
+            self.ev("INJECT", {"scenario": "server-ci 역할 랜덤 서브도메인 공격", "max_sec": 120,
                                "target": config.LAB_DNS}, actor=operator)
             return res
 
     def stop_inject(self, operator: str) -> dict:
+        """장애 중지 버튼: 120초가 되기 전에 공격 발생기를 끈다."""
         with self.lock:
             if not self.injector:
                 return {"ok": False, "error": "장애 주입기 없음"}
@@ -249,6 +260,7 @@ class Engine:
 
     # ---- 차단 ----
     def _do_block(self, now, operator):
+        """안전 검사를 한 번 더 하고 차단 → 복구 확인 시작. 승인 버튼을 눌렀다고 성공으로 치지 않는다."""
         p = self.chosen
         again = safety.check(p, self.cands, self.cfg)    # 실행 직전에 한 번 더
         if not again["ok"]:
@@ -275,6 +287,7 @@ class Engine:
         return {"ok": True}
 
     def _do_extend(self, now, operator):
+        """연장은 5분씩, 처음 차단부터 합쳐 최대 15분까지. 연장 때도 안전 검사를 다시 한다."""
         b = self.block
         left_total = b["first"] + self.cfg.MAX_BLOCK_TTL_SEC - now
         ttl = int(min(self.cfg.BLOCK_TTL_SEC, left_total))
@@ -298,6 +311,7 @@ class Engine:
 
     # ---- 복구 확인 ----
     def _on_verify(self, now, stats, src, probes, hits):
+        """복구 확인 3가지를 2초마다 본다. 셋 다 10초 유지 → 통과, 60초 안에 못 하면 운영자 판단 필요."""
         b = self.block
         rate = self._hits_rising(now) / self.cfg.WINDOW_SEC
         self.checks = verify.checks(b["ip"], b["hits0"], hits, src["counts"], stats, self.det.base_nx, probes, self.cfg,
@@ -321,12 +335,14 @@ class Engine:
 
     # ---- 만료 1분 전 재확인, 만료 ----
     def _hits_rising(self, now) -> int:
+        """최근 10초 동안 차단으로 떨어진 쿼리 수 (나누기 10 = 초당)."""
         old = [h for t, h in self.hits_hist if t <= now - self.cfg.WINDOW_SEC]
         if not old:
             return 0
         return self.hits_hist[-1][1] - old[-1]
 
     def _on_block_timer(self, now):
+        """차단 기한 관리: 만료 1분 전 재확인(폭주 계속이면 연장 제안), 만료면 해제·사건 종료."""
         b = self.block
         if now >= b["expires"]:
             self.ev("EXPIRED", {"ip": b["ip"], "total_sec": round(b["expires"] - b["first"])})
@@ -350,11 +366,13 @@ class Engine:
                 self._set("NEEDS_OPERATOR", self.need_reason)
 
     def _quiet_sec(self, now):
+        """승인 대기 중 폭주가 멈춘 지 몇 초째인지. 승인 대기가 아니거나 안 멈췄으면 None."""
         if self.state != "PENDING_APPROVAL" or self.quiet_since is None:
             return None
         return round(now - self.quiet_since)
 
     def _close(self, why: str):
+        """사건을 끝내고 평소 상태로. 그다음 사실 표와 메모 초안을 만든다."""
         self.ev("INCIDENT_CLOSED", {"why": why, "verified": "recovered" in self.times,
                                     "probe_ok": self.last.get("probe_ok"), "probe_ms": self.last.get("probe_ms")})
         self._set("NORMAL", why)
@@ -363,6 +381,7 @@ class Engine:
 
     # ---- 사건이 끝나면: 사실 표(프로그램) + 인계 메모 초안(AI) ----
     def _start_memo(self):
+        """감사 로그에서 사실 표를 뽑고(원본), AI가 켜져 있으면 메모 초안을 부탁한다 (답은 기다리지 않음)."""
         now = self.clock.now()
         facts = memo_mod.build_facts(self.audit.events, self.incident, self.cfg)
         if facts is None:
@@ -382,6 +401,7 @@ class Engine:
                                "prompt_version": memo_mod.PROMPT_VERSION, "prompt": prompt})
 
     def _poll_memo(self, now):
+        """메모 초안이 왔는지 본다. 사실 표와 숫자를 대조해 맞지 않으면 버린다 (memo.check)."""
         if not self.memo_job:
             return
         r = self.memo_job.poll(now)
@@ -396,6 +416,7 @@ class Engine:
 
     # ---- 기록과 화면 ----
     def _record(self, now, stats, src, probes, hits, j):
+        """화면용 마지막 숫자를 갱신하고, 실행 기록 파일에 한 줄 (발표 화면 재생용)."""
         total = sum(src["counts"].values()) or 1
         shares = {ip: round(n / total, 3) for ip, n in sorted(src["counts"].items(), key=lambda kv: -kv[1])[:4]}
         oks = [p for p in probes if p["ok"]]
@@ -412,6 +433,7 @@ class Engine:
         self.audit.tick(row)
 
     def snapshot(self) -> dict:
+        """화면에 줄 지금 상태 전부 (web.py가 1초마다 읽음)."""
         with self.lock:
             now = self.clock.now()
             block = None
@@ -441,6 +463,7 @@ class Engine:
             }
 
     def run(self, stop: threading.Event, until: float | None = None) -> None:
+        """2초마다 tick. Ctrl+C(stop) 또는 until 시각까지."""
         while not stop.is_set():
             self.tick()
             if until is not None and self.clock.now() >= until:

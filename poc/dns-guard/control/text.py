@@ -39,7 +39,7 @@ def describe(e: dict) -> str:
             s += " | 감지→복구 %.0f초, 차단→복구 %.0f초" % (d["detect_to_recover_sec"], d["block_to_recover_sec"])
         return s
     if k == "RECHECK":
-        return "%s (막힌 질문 초당 %d건, 폭주 기준 %d)" % (d["result"], d["blocked_qps"], d["flood_qps"])
+        return "%s (막힌 쿼리 초당 %d건, 폭주 기준 %d)" % (d["result"], d["blocked_qps"], d["flood_qps"])
     if k == "EXTENDED":
         return "+%d초 (총 %d초)" % (d["ttl"], d["total_sec"])
     if k == "INJECT":
@@ -51,11 +51,11 @@ def describe(e: dict) -> str:
     if k == "INCIDENT_CLOSED":
         return "%s, 복구 확인 %s" % (d["why"], "됨" if d["verified"] else "안 됨")
     if k == "ATTACK_SUBSIDED":
-        return "질문 수가 %d/초로 내려와 %d초째 기준 아래. 차단할 이유가 남았는지 사람이 다시 판단" % (d["qps"], d["quiet_sec"])
+        return "쿼리 수가 %d/초로 내려와 %d초째 기준 아래. 차단할 이유가 남았는지 사람이 다시 판단" % (d["qps"], d["quiet_sec"])
     if k == "UNBLOCKED":
         s = "%s(%s)" % (d["name"], d["ip"])
         if d.get("blocked_qps") is not None:
-            s += ", 풀기 직전 막히던 질문 초당 %d건" % d["blocked_qps"]
+            s += ", 풀기 직전 막히던 쿼리 초당 %d건" % d["blocked_qps"]
             if d["blocked_qps"] >= d.get("flood_qps", 200):
                 s += " (폭주가 아직 계속됨 → 다시 탐지될 수 있음)"
         return s
@@ -75,5 +75,5 @@ def describe(e: dict) -> str:
     if k == "MEMO_ASKED":
         return "%s 모델 %s, 메모 문구 %s" % (d["ai"], d["model"], d["prompt_version"])
     if k == "AI_ASKED":
-        return "%s 모델 %s, 질문 문구 %s" % (d["ai"], d["model"], d["prompt_version"])
+        return "%s 모델 %s, 교차 확인 문구 %s" % (d["ai"], d["model"], d["prompt_version"])
     return ", ".join("%s=%s" % kv for kv in d.items())

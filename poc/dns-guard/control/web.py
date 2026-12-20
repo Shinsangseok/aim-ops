@@ -19,6 +19,7 @@ BUTTONS = {"approve", "reject", "unblock", "close", "inject", "stop_inject"}
 
 
 def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, banner: str = ""):
+    """화면 서버를 백그라운드로 켠다. 승인 코드는 켤 때마다 새로 만들어 터미널에만 찍는다 (화면에는 안 나옴)."""
     token = secrets.token_hex(4)
 
     class Handler(BaseHTTPRequestHandler):
@@ -26,6 +27,7 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
             pass
 
         def _send(self, code, body, ctype="application/json; charset=utf-8"):
+            """JSON(또는 화면 HTML)을 보낸다. 브라우저가 옛 숫자를 보여 주지 않게 캐시 끔."""
             data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -35,6 +37,7 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
             self.wfile.write(data)
 
         def do_GET(self):
+            """화면은 1초마다 /api/state를 읽어 다시 그린다 (아래 PAGE의 refresh)."""
             if self.path == "/":
                 self._send(200, PAGE.replace("__BANNER__", banner).encode(), "text/html; charset=utf-8")
             elif self.path == "/api/state":
@@ -43,6 +46,7 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
                 self._send(404, {"ok": False})
 
         def do_POST(self):
+            """버튼: 승인 코드가 맞고 운영자 이름이 있어야 engine의 같은 이름 함수를 부른다. 누가 눌렀는지 감사 로그에 남는다."""
             name = self.path.rsplit("/", 1)[-1]
             if not self.path.startswith("/api/") or name not in BUTTONS:
                 return self._send(404, {"ok": False})
@@ -101,9 +105,9 @@ input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6p
 <div id="banner" class="n"><div id="headline">연결 중…</div><div id="sub"></div></div>
 <div id="steps"></div>
 <div id="tiles">
- <div class="tile" id="t1"><div class="k">질문 수</div><div class="v" id="v1">-</div><div class="s" id="s1"></div></div>
- <div class="tile" id="t2"><div class="k">없는 이름 비율</div><div class="v" id="v2">-</div><div class="s" id="s2">공격 의심 기준 50% 이상</div></div>
- <div class="tile" id="t3"><div class="k">정상 사용자 조회</div><div class="v" id="v3">-</div><div class="s">기준: 전부 성공, 100ms 이하</div></div>
+ <div class="tile" id="t1"><div class="k">쿼리 수 (QPS)</div><div class="v" id="v1">-</div><div class="s" id="s1"></div></div>
+ <div class="tile" id="t2"><div class="k">NXDOMAIN 비율</div><div class="v" id="v2">-</div><div class="s" id="s2">"없는 도메인" 응답 · 공격 의심 50% 이상</div></div>
+ <div class="tile" id="t3"><div class="k">정상 조회 확인</div><div class="v" id="v3">-</div><div class="s">내부 도메인 6개 직접 조회 · 기준 전부 성공, 100ms 이하</div></div>
 </div>
 <div id="checks"></div>
 <div id="memo"></div>
@@ -127,6 +131,7 @@ async function act(name){
   const j=await r.json();$('msg').textContent=j.ok?'완료':'안 됨: '+(j.error||r.status);refresh();
 }
 function mmss(n){return Math.floor(n/60)+'분 '+(n%60)+'초'}
+// 1초마다 상태를 읽어 배너·단계·타일·버튼을 다시 그린다. 판단은 하지 않고 engine이 준 값을 보여 주기만 한다.
 async function refresh(){
   let s;try{s=await (await fetch('/api/state')).json()}catch(e){$('headline').textContent='관제 프로그램에 연결 안 됨';$('banner').className='n';$('sub').textContent='lab-control에서 dnsguard가 켜져 있는지 확인';return}
   $('clock').textContent='켠 뒤 '+Math.round(s.now)+'초';
@@ -134,13 +139,13 @@ async function refresh(){
   const rej=(s.safety||[]).find(r=>!r.ok);
   const pass=(s.checks||[]).filter(c=>c.ok).length;
   let cls='g',h='정상 — 이상 없음',sub='2초마다 DNS 숫자를 읽고 직접 조회해 보는 중',cur=0,fail=false,btn=[];
-  if(s.learning){cls='n';h='평소 값을 배우는 중';sub='켠 뒤 20초 동안은 탐지하지 않음';}
+  if(s.learning){cls='n';h='베이스라인(평소 값) 학습 중';sub='켠 뒤 20초 동안은 탐지하지 않음';}
   if(st=='NORMAL'&&s.can_inject&&!s.learning)btn=['inject','stop_inject'];
   const E=(s.analysis||{}).evidence||{},C=(E.candidates||[])[0];
   if(st=='PENDING_APPROVAL'){cls='o';cur=3;btn=['approve','reject'];
-    h=C?'폭주 감지 — 질문의 '+Math.round(C.share*100)+'%가 한 곳에서 옴: '+C.ip+' ('+C.name+')':'폭주 감지';
+    h=C?'폭주 감지 — 쿼리의 '+Math.round(C.share*100)+'%가 한 곳에서 옴: '+C.ip+' ('+C.name+')':'폭주 감지';
     sub='제안: 이 출발지만 5분 차단할까요?'+(rej?' · '+rej.label+'은(는) 안전 검사에서 거절 ('+rej.reason.split(': ').pop()+')':'')+' · '+(ai||'AI 확인 중…');
-    if(s.quiet_sec!=null&&s.quiet_sec>=s.quiet_min){h='폭주가 '+s.quiet_sec+'초째 멈춤 — 차단하지 않아도 됨';sub='멈춘 서버를 막으면 평소 질문만 막혀서 승인은 잠금 · \'사건 종료\'를 누르면 조치 없이 끝남 (다시 폭주하면 새로 탐지)';btn=['close'];}}
+    if(s.quiet_sec!=null&&s.quiet_sec>=s.quiet_min){h='폭주가 '+s.quiet_sec+'초째 멈춤 — 차단하지 않아도 됨';sub='멈춘 서버를 막으면 정상 쿼리만 막혀서 승인은 잠금 · \'사건 종료\'를 누르면 조치 없이 끝남 (다시 폭주하면 새로 탐지)';btn=['close'];}}
   if(st=='PENDING_EXTEND'){cls='o';h='폭주가 계속됨 — 차단을 연장할까요?';sub='연장은 최대 15분까지';cur=3;btn=['approve','reject','unblock'];}
   if(st=='VERIFYING'){cls='b';h='차단 중 — 복구 확인 중 ('+pass+'/3)';sub='3가지를 10초 동안 유지해야 통과';cur=5;btn=['unblock'];}
   if(st=='RECOVERED'){cls='g';h='복구 확인됨';sub=B?B.name+'('+B.ip+') 차단 유지 · 남은 '+mmss(B.left_sec):'';cur=6;btn=B?['unblock']:[];
@@ -160,13 +165,13 @@ async function refresh(){
   $('banner').className=cls;$('headline').textContent=h;$('sub').textContent=sub;
   $('steps').innerHTML=STEPS.map((n,i)=>'<div class="step '+(i<cur?'done':i==cur?(fail?'fail':(st=='NORMAL'?'done':'now')):'')+'">'+n+'</div>').join('');
   const thr=s.threshold_qps;
-  $('v1').textContent=L.qps==null?'-':L.qps.toLocaleString()+'/초';$('s1').textContent='평소 '+(L.base_qps??'-')+' · 기준 '+thr;
-  $('t1').className='tile'+(L.qps>=thr?' bad':'');
-  const nx=L.nx_ratio==null?null:Math.round(L.nx_ratio*100);$('v2').textContent=nx==null?'-':nx+'%';$('t2').className='tile'+(nx>=50?' bad':'');
-  const ex=(E.example_names||[]).slice(0,2);$('s2').textContent=ex.length&&st!='NORMAL'?'질문 예: '+ex.join(', '):'공격 의심 기준 50% 이상';
+  $('v1').textContent=L.qps==null?'-':L.qps.toLocaleString()+'/초';$('s1').textContent='베이스라인 '+(L.base_qps??'-')+' · 기준 '+thr;
+  $('t1').className='tile'+(L.qps>=thr?' bad':'');   // 빨강: 탐지 기준(베이스라인×3, 최소 200) 이상
+  const nx=L.nx_ratio==null?null:Math.round(L.nx_ratio*100);$('v2').textContent=nx==null?'-':nx+'%';$('t2').className='tile'+(nx>=50?' bad':'');   // 빨강: config NX_RATIO_MIN 50%
+  const ex=(E.example_names||[]).slice(0,2);$('s2').textContent=ex.length&&st!='NORMAL'?'탐지 때 쿼리 예: '+ex.join(', '):'"없는 도메인" 응답 · 공격 의심 50% 이상';
   const [ok,tot]=(L.probe_ok||'0/0').split('/').map(Number),ms=L.probe_ms;
   $('v3').innerHTML=(L.probe_ok||'-')+' <span style="font-size:22px">· '+(ms??'-')+'ms</span>';
-  $('t3').className='tile'+(ok<tot||ms>100?' bad':ms>20?' warn':'');
+  $('t3').className='tile'+(ok<tot||ms>100?' bad':ms>20?' warn':'');   // 빨강: 하나라도 실패 또는 100ms 초과(복구 기준) · 주황: 20ms 초과(느려지기 시작, [제안값])
   $('checks').innerHTML=(st=='NORMAL'?[]:(s.checks||[])).map(c=>'<div class="c '+(c.ok?'g':'r')+'">'+(c.ok?'✔ ':'✖ ')+'①②③'[c.id-1]+' '+esc(c.name)+'</div>').join('');
   $('buttons').innerHTML=btn.map(b=>'<button class="'+BTN[b][1]+'" onclick="act(\''+b+'\')">'+BTN[b][0]+'</button>').join('')||'<span class=mute>지금 누를 버튼 없음</span>';
   $('log').innerHTML=s.events.filter(e=>e.kind!='상태').slice(-6).reverse().map(e=>'<div>'+Math.round(e.t)+'초 · <b>'+esc(e.kind)+'</b>'+(e.actor!='system'?' ('+esc(e.actor)+')':'')+'</div>').join('')||'<div>없음</div>';

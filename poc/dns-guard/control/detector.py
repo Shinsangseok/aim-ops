@@ -7,16 +7,19 @@ from . import config
 
 
 class Detector:
+    """베이스라인(평소 값)을 배우고, 지금 숫자가 기준을 넘는지 본다."""
+
     def __init__(self, cfg=config):
         self.cfg = cfg
-        self.hist = deque()          # (t, 누적 질문, 누적 없는 이름)
+        self.hist = deque()          # (t, 누적 쿼리 수, 누적 NXDOMAIN 수)
         self.start_t = None
-        self.base_qps = None         # 평소 초당 질문 수
-        self.base_nx = None          # 평소 초당 "없는 이름" 수
+        self.base_qps = None         # 베이스라인: 평소 초당 쿼리 수
+        self.base_nx = None          # 베이스라인: 평소 초당 NXDOMAIN 수
         self.streak = 0
 
     # ---- 10초 평균 ----
     def update(self, t: float, counters: dict):
+        """BIND 누적값을 받아 최근 10초의 초당 쿼리 수·초당 NXDOMAIN 수·NXDOMAIN 비율을 낸다. 점이 2개 모이기 전에는 None."""
         if self.start_t is None:
             self.start_t = t
         self.hist.append((t, counters["queries"], counters["nx"]))
@@ -35,9 +38,11 @@ class Detector:
                 "nx_ratio": (dn / dq) if dq > 0 else 0.0}
 
     def learning(self, t: float) -> bool:
+        """켠 뒤 20초 동안은 베이스라인만 배우고 탐지하지 않는다."""
         return self.start_t is None or t - self.start_t < self.cfg.BASELINE_LEARN_SEC
 
     def threshold_qps(self) -> float:
+        """탐지 기준 = max(베이스라인 × 3, 초당 200). 평소가 아주 적어도 기준이 너무 낮아지지 않게."""
         base = self.base_qps or 0.0
         return max(self.cfg.QPS_FACTOR * base, self.cfg.QPS_MIN)
 
@@ -48,14 +53,14 @@ class Detector:
             return {"anomalous": False, "detected": False, "reasons": []}
         if self.learning(stats["t"]):
             self._learn(stats, alpha=None)
-            return {"anomalous": False, "detected": False, "reasons": ["평소 값 배우는 중"]}
+            return {"anomalous": False, "detected": False, "reasons": ["베이스라인 학습 중"]}
         reasons = []
         hi_qps = stats["qps"] >= self.threshold_qps()
         hi_nx = stats["nx_ratio"] >= self.cfg.NX_RATIO_MIN
         if hi_qps:
-            reasons.append("질문 수 %.0f/초 ≥ 기준 %.0f/초" % (stats["qps"], self.threshold_qps()))
+            reasons.append("쿼리 수 %.0f/초 ≥ 기준 %.0f/초" % (stats["qps"], self.threshold_qps()))
         if hi_nx:
-            reasons.append("없는 이름 비율 %.0f%% ≥ %.0f%%" % (stats["nx_ratio"] * 100, self.cfg.NX_RATIO_MIN * 100))
+            reasons.append("NXDOMAIN 비율 %.0f%% ≥ %.0f%%" % (stats["nx_ratio"] * 100, self.cfg.NX_RATIO_MIN * 100))
         anomalous = hi_qps and hi_nx
         self.streak = self.streak + 1 if anomalous else 0
         if not anomalous and not hi_qps and not hi_nx and learn:   # 폭주가 막 시작될 때(평균이 아직 기준 아래)도 배우지 않음
@@ -63,6 +68,7 @@ class Detector:
         return {"anomalous": anomalous, "detected": self.streak >= self.cfg.CONSECUTIVE, "reasons": reasons}
 
     def _learn(self, stats, alpha) -> None:
+        """이동 평균으로 베이스라인을 고친다. 이상할 때는 배우지 않는다 (공격을 "평소"로 배우지 않게)."""
         if self.base_qps is None:
             self.base_qps, self.base_nx = stats["qps"], stats["nx_rate"]
             return
@@ -71,11 +77,12 @@ class Detector:
         self.base_nx = (1 - a) * self.base_nx + a * stats["nx_rate"]
 
     def reset_streak(self) -> None:
+        """사건이 끝나면 연속 횟수를 0으로. 폭주가 계속되면 다시 2번 연속 넘을 때 새 사건으로 탐지된다."""
         self.streak = 0
 
 
 def candidates(counts: dict, top: int = 3) -> list:
-    """출발지별 질문 수 → 후보 SRC_1, SRC_2 ... (많은 순). AI는 이 이름표로만 고른다."""
+    """출발지별 쿼리 수 → 후보 SRC_1, SRC_2 ... (많은 순). AI는 이 이름표로만 고른다."""
     total = sum(counts.values())
     if total <= 0:
         return []

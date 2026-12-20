@@ -1,5 +1,5 @@
 # /etc/systemd/system/dnsguard-normal.service  (server-ci 역할 VM)
-# 평소 질문(내부 이름 6개, 초당 20건)을 계속 보냄. 관제가 "평소"를 배우는 데 씀.
+# 정상 쿼리(내부 도메인 6개, 초당 20건)를 계속 보냄. 관제가 베이스라인(평소 값)을 배우는 데 씀.
 # 적용: systemctl daemon-reload && systemctl enable --now dnsguard-normal
 [Unit]
 Description=dns-guard normal DNS queries (lab only)

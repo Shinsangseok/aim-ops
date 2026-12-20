@@ -1,12 +1,12 @@
 """숫자를 읽어 오는 곳.
 
 - FakeWorld: VM 없이 돌리는 가짜 실험망 (시뮬레이터·시험용). 숫자는 모두 가짜다.
-- BindSource / SshLabDns / DnsProber: 실제 실험 DNS에서 읽는다. [미검증: VM이 생긴 뒤 확인]
+- BindSource / SshBlocker / DnsProber: 실제 실험 DNS에서 읽고 바꾼다. 12-20 실험망에서 동작 확인.
 
 모든 Source는 같은 모양으로 답한다.
-  counters()          -> {"queries": 누적 질문 수, "nx": 누적 "없는 이름" 수}
-  sources(window)     -> {"counts": {출발지: 최근 window초 질문 수}, "names": [최상위 출발지의 예시 이름 몇 개]}
-  probe(names)        -> [{"name", "ok", "ms"}]  정상 사용자 역할의 조회
+  counters()          -> {"queries": 누적 쿼리 수, "nx": 누적 NXDOMAIN 응답 수}
+  sources(window)     -> {"counts": {출발지: 최근 window초 쿼리 수}, "names": [가장 많이 보낸 출발지가 물은 도메인 예시]}
+  probe(names)        -> [{"name", "ok", "ms"}]  정상 조회 확인(프로브): 내부 도메인을 직접 조회
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from . import config, dnsproto
 # 가짜 실험망
 # --------------------------------------------------------------------------
 class FakeWorld:
-    """가짜 실험망. 출발지별 초당 질문 수를 정해 두고 시간에 따라 누적한다.
+    """가짜 실험망. 출발지별 초당 쿼리 수를 정해 두고 시간에 따라 누적한다.
 
     capacity: 실험 DNS가 초당 답할 수 있는 양 (요약본 4-4: 약 1,500건으로 낮춤)
     """
@@ -34,23 +34,23 @@ class FakeWorld:
         self.rng = random.Random(seed)
         self.sc = scenario
         self.capacity = scenario.get("capacity", 1500.0)
-        # 평소 출발지: 초당 질문 수와 "없는 이름" 비율 (평소에도 오타 등으로 조금 있음)
+        # 평소 출발지: 초당 쿼리 수와 NXDOMAIN 비율 (평소에도 오타 등으로 조금 있음)
         self.normal = scenario.get("normal", {
             config.CI_ROLE: (20.0, 0.02),
             "10.10.1.77": (15.0, 0.02),     # VPN 사용자들 (server-vpn NAT 주소)
-            config.CONTROL: (5.0, 0.0),     # 정상 사용자 역할
+            config.CONTROL: (5.0, 0.0),     # 정상 조회 확인(프로브)을 보내는 관제 VM
         })
         self.attacks = scenario.get("attacks", [])  # [{"ip", "start", "duration", "qps", "nx"}]
         self.blocked = {}        # ip -> 만료 시각
-        self.dropped = 0.0       # 차단으로 떨어진 질문 누적 (nft 카운터 역할)
+        self.dropped = 0.0       # 차단으로 떨어진 쿼리 누적 (nft 카운터 역할)
         self.queries = 0.0
         self.nx = 0.0
         self.last_t = clock.now()
-        self.recent = []         # (t, {ip: 질문 수}) 2초 단위 기록 → sources()용
+        self.recent = []         # (t, {ip: 쿼리 수}) 1초 단위 기록 → sources()용
 
     # ---- 시간 흐름 ----
     def _rates(self, t: float) -> dict:
-        """시각 t에 출발지별 (초당 질문, 없는 이름 비율)."""
+        """시각 t에 출발지별 (초당 쿼리, NXDOMAIN 비율). 공격 중인 출발지는 평소 양에 공격 양을 더한다."""
         rates = {ip: list(v) for ip, v in self.normal.items()}
         for a in self.attacks:
             if a["start"] <= t < a["start"] + a["duration"]:
@@ -60,10 +60,12 @@ class FakeWorld:
         return rates
 
     def is_blocked(self, ip: str, t: float) -> bool:
+        """그 주소가 시각 t에 차단 목록에 있는지."""
         exp = self.blocked.get(ip)
         return exp is not None and t < exp
 
     def _advance(self) -> None:
+        """지난번부터 지금까지 1초씩 쿼리를 쌓는다. 차단된 출발지의 쿼리는 BIND에 닿지 않고 떨어진 수로만 센다."""
         now = self.clock.now()
         t = self.last_t
         while t < now:
@@ -84,7 +86,7 @@ class FakeWorld:
         self.recent = [r for r in self.recent if r[0] >= keep_from]
 
     def load(self) -> float:
-        """지금 실험 DNS에 도착하는 초당 질문 수 (차단된 것은 빠짐)."""
+        """지금 실험 DNS에 도착하는 초당 쿼리 수 (차단된 것은 빠짐)."""
         t = self.clock.now()
         return sum(q for ip, (q, _) in self._rates(t).items() if not self.is_blocked(ip, t))
 
@@ -94,6 +96,7 @@ class FakeWorld:
         return {"queries": int(self.queries), "nx": int(self.nx)}
 
     def sources(self, window: float) -> dict:
+        """최근 window초 출발지별 쿼리 수 + 가장 많이 보낸 곳이 물은 도메인 예시."""
         self._advance()
         since = self.clock.now() - window
         counts = {}
@@ -116,6 +119,7 @@ class FakeWorld:
         return label + ".aim.internal"
 
     def probe(self, names) -> list:
+        """처리 능력(capacity)을 넘친 만큼 조회가 실패하고 느려진다 (실제 BIND가 밀릴 때를 흉내)."""
         load = self.load()
         over = max(0.0, load - self.capacity)
         ok_p = 1.0 if over == 0 else self.capacity / load
@@ -129,7 +133,7 @@ class FakeWorld:
 
 
 class FakeBlocker:
-    """가짜 차단기. 실제로는 실험 DNS의 nftables 차단 명단 (lab-dns/dnsguard-cmd)."""
+    """가짜 차단기. 실제로는 실험 DNS의 nftables 차단 목록 (lab-dns/dnsguard-cmd)."""
 
     def __init__(self, world: FakeWorld):
         self.world = world
@@ -145,6 +149,7 @@ class FakeBlocker:
         return {"ok": True, "ip": ip}
 
     def hits(self) -> int:
+        """차단으로 떨어진 쿼리 누적 수 (실제로는 nft 카운터)."""
         self.world._advance()
         return int(self.world.dropped)
 
@@ -193,13 +198,17 @@ def _ssh(key: str, host: str, command: str, timeout: float = 5.0) -> str:
 
 
 class BindSource:
-    """BIND 통계(statistics-channels JSON) + 실험 DNS의 출발지 집계."""
+    """BIND 통계(statistics-channels JSON) + 실험 DNS의 출발지 집계.
+
+    BIND 통계는 켠 뒤 누적값이라 detector가 10초 전 값과의 차이로 초당 수를 구한다.
+    출발지별 수는 BIND 쿼리 기록(querylog)을 실험 DNS 쪽 dnsguard-cmd가 세어 준다."""
 
     def __init__(self, url: str = config.BIND_STATS_URL, prober=None):
         self.url = url
         self.prober = prober or DnsProber()
 
     def counters(self) -> dict:
+        """Requestv4+v6 = 받은 쿼리 누적, QryNXDOMAIN = NXDOMAIN으로 답한 누적."""
         with urllib.request.urlopen(self.url, timeout=2) as resp:
             data = json.load(resp)
         ns = data.get("nsstats", {})
@@ -207,6 +216,7 @@ class BindSource:
                 "nx": int(ns.get("QryNXDOMAIN", 0))}
 
     def sources(self, window: float) -> dict:
+        """주소 형식이 아닌 값은 버리고, 도메인 예시는 글자를 걸러 5개까지만 (AI에 데이터로만 보냄)."""
         raw = _ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "sources %d" % int(window))
         data = json.loads(raw)
         counts = {ip: int(n) for ip, n in data.get("counts", {}).items() if _is_ipv4(ip)}
@@ -218,7 +228,7 @@ class BindSource:
 
 
 class DnsProber:
-    """정상 사용자 역할: 내부 이름을 실제로 물어본다."""
+    """정상 조회 확인(프로브): 내부 도메인을 실험 DNS에 실제로 조회한다. 1초 안에 주소가 오면 성공."""
 
     def __init__(self, server: str = config.LAB_DNS):
         self.server = server
@@ -232,7 +242,8 @@ class DnsProber:
 
 
 class SshBlocker:
-    """실험 DNS의 차단 명단을 바꾼다. 명령 형식은 프로그램이 고정해서 만든다 (AI는 관여 안 함)."""
+    """실험 DNS의 차단 목록을 바꾼다. 명령 형식은 프로그램이 고정해서 만든다 (AI는 관여 안 함).
+    실험 DNS 쪽 dnsguard-cmd가 주소·기한·보호 주소를 한 번 더 검사한다 (이중 확인)."""
 
     def block(self, ip: str, ttl: int) -> dict:
         if not _is_ipv4(ip):
@@ -247,6 +258,7 @@ class SshBlocker:
         return {"ok": True, "ip": ip}
 
     def hits(self) -> int:
+        """nft 차단 규칙에 걸려 떨어진 패킷 누적 수."""
         return int(json.loads(_ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "hits"))["packets"])
 
     def listed(self) -> dict:

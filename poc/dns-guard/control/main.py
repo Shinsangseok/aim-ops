@@ -1,7 +1,8 @@
-"""실제 실험망에서 관제 프로그램 실행 (관제 VM 10.10.10.30). [미검증: VM이 생긴 뒤 확인]
+"""실제 실험망에서 관제 프로그램 실행 (관제 VM 10.10.10.30). 12-20 실험망에서 5번 실행해 동작 확인.
 
-  sudo python3 -m control.main            # AI 교차 확인 포함
-  sudo python3 -m control.main --no-ai    # 규칙 분석만 (AI가 늦거나 없을 때)
+  dnsguard --no-ai                        # 규칙 분석만. 모델 시험 전에는 이것으로 (바로가기, 아래와 같음)
+  sudo python3 -m control.main --no-ai
+  sudo python3 -m control.main            # AI 교차 확인 + 인계 메모 초안 포함 (모델 시험 뒤)
 
 끝낼 때 Ctrl+C. 걸어 둔 차단은 기한(최대 15분)이 지나면 실험 DNS에서 스스로 풀린다.
 """
@@ -22,6 +23,8 @@ from .sources import BindSource, SshBlocker, SshInjector
 
 
 class NoAI:
+    """--no-ai 때 쓰는 빈 AI. 바로 "AI 끔"으로 끝나서 규칙 판단만으로 진행한다."""
+
     name = "off"
 
     def start(self, prompt, now, **kw):
@@ -31,6 +34,7 @@ class NoAI:
 
 
 def main():
+    """실제 실험망 연결(BIND 통계·전용 열쇠 ssh)로 관제를 켜고, 승인 화면을 띄운다."""
     ap = argparse.ArgumentParser(description="dns-guard 관제 (실제 실험망)")
     ap.add_argument("--no-ai", action="store_true")
     ap.add_argument("--no-inject", action="store_true", help="화면의 '장애 발생' 버튼을 없앰")

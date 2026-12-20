@@ -1,5 +1,5 @@
-# 실험 DNS(10.10.10.10) 차단 명단. 5분 만료(최대 15분)는 관제가 넣을 때 정함.
-# 불러오기: nft -f /etc/dnsguard/dnsguard.nft   (다시 불러오면 명단이 비워짐)
+# 실험 DNS(10.10.10.10) 차단 목록. 5분 만료(최대 15분)는 관제가 넣을 때 정함.
+# 불러오기: nft -f /etc/dnsguard/dnsguard.nft   (다시 불러오면 목록이 비워짐)
 # firewalld와 따로 노는 별도 표(table)라서 firewalld 규칙을 건드리지 않음 [미검증: 실험 VM에서 확인]
 
 table inet dnsguard

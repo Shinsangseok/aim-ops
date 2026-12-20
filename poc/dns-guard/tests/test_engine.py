@@ -52,7 +52,7 @@ class EngineFlowTest(unittest.TestCase):
         self.assertEqual(eng.state, "NEEDS_OPERATOR")
 
     def test_late_approval_refused_after_flood_stops(self):
-        # 12-20 실측: 폭주가 끝난 뒤 승인 → 평소 질문만 막혔음. 이제는 늦은 승인을 거절하고 차단하지 않는다
+        # 12-20 실측: 폭주가 끝난 뒤 승인 → 정상 쿼리만 막혔음. 이제는 늦은 승인을 거절하고 차단하지 않는다
         eng = self.run_sc("late_approve")
         k = kinds(eng)
         self.assertIn("ATTACK_SUBSIDED", k)            # 승인 대기 화면에서 먼저 알림

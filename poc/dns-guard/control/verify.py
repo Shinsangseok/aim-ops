@@ -9,9 +9,9 @@ from . import config
 
 def checks(blocked_ip: str, hits_before: int, hits_now: int, src_counts: dict,
            stats: dict, base_nx: float, probes: list, cfg=config, blocked_rate: float = 0.0) -> list:
-    """이번 순간의 3가지 결과. blocked_rate = 최근 10초 동안 막힌 질문의 초당 수."""
+    """이번 순간의 3가지 결과. blocked_rate = 최근 10초 동안 막힌 쿼리의 초당 수."""
     # ① 막힌 출발지의 "폭주"가 BIND 앞에서 떨어지고 있고, BIND 기록에는 0건.
-    #    막힌 수가 조금 느는 것만으로는 안 됨: 그 주소의 평소 질문(초당 20건)도 같이 막히기 때문.
+    #    막힌 수가 조금 느는 것만으로는 안 됨: 그 주소의 정상 쿼리(초당 20건)도 같이 막히기 때문.
     #    폭주가 이미 멈췄으면 이 항목은 통과하지 못한다 (차단 효과를 숫자로 보일 수 없음). 12-20 실측에서 찾은 빈틈.
     flood = blocked_rate >= cfg.RECHECK_FLOOD_QPS
     zero = src_counts.get(blocked_ip, 0) == 0
@@ -19,20 +19,20 @@ def checks(blocked_ip: str, hits_before: int, hits_now: int, src_counts: dict,
           "note": "막힌 수 +%d (초당 %.0f건, 폭주 기준 %d 이상), BIND 기록 %d건" % (
               hits_now - hits_before, blocked_rate, cfg.RECHECK_FLOOD_QPS, src_counts.get(blocked_ip, 0))}
 
-    # ② BIND 숫자가 평소 수준: "없는 이름" 수와 응답 시간
+    # ② BIND 숫자가 평소 수준: 초당 NXDOMAIN 수와 응답 시간
     nx_limit = max(cfg.NX_RECOVER_FACTOR * (base_nx or 0.0), cfg.NX_RECOVER_FLOOR)
     oks = [p for p in probes if p["ok"]]
     avg_ms = sum(p["ms"] for p in oks) / len(oks) if oks else None
     nx_ok = stats is not None and stats["nx_rate"] <= nx_limit
     ms_ok = avg_ms is not None and avg_ms <= cfg.LATENCY_RECOVER_MS
     c2 = {"id": 2, "name": "BIND 숫자가 평소 수준", "ok": nx_ok and ms_ok,
-          "note": "없는 이름 %.0f/초 (기준 %.0f 이하), 응답 %s" % (
+          "note": "NXDOMAIN %.0f/초 (기준 %.0f 이하), 응답 %s" % (
               stats["nx_rate"] if stats else -1, nx_limit,
               ("%.0fms" % avg_ms) if avg_ms is not None else "없음")}
 
-    # ③ 정상 사용자의 내부 이름 조회 성공률
+    # ③ 정상 조회 확인(프로브): 내부 도메인 6개를 직접 조회해 성공한 비율
     rate = len(oks) / len(probes) if probes else 0.0
-    c3 = {"id": 3, "name": "정상 사용자 내부 이름 조회 성공", "ok": rate >= cfg.PROBE_OK_MIN,
+    c3 = {"id": 3, "name": "정상 조회 확인 (내부 도메인)", "ok": rate >= cfg.PROBE_OK_MIN,
           "note": "%d/%d 성공" % (len(oks), len(probes))}
     return [c1, c2, c3]
 

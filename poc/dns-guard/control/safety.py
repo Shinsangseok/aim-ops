@@ -40,7 +40,7 @@ def check(proposal: dict, cands: list, cfg=config) -> dict:
         return _result(checks)
 
     if not add("후보 비중", cand["share"] >= cfg.SOURCE_SHARE_MIN,
-               "질문의 %.0f%% (기준 %.0f%%)" % (cand["share"] * 100, cfg.SOURCE_SHARE_MIN * 100)):
+               "쿼리의 %.0f%% (기준 %.0f%%)" % (cand["share"] * 100, cfg.SOURCE_SHARE_MIN * 100)):
         return _result(checks)
 
     try:
