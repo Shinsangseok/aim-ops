@@ -139,7 +139,7 @@ async function refresh(){
   const rej=(s.safety||[]).find(r=>!r.ok);
   const pass=(s.checks||[]).filter(c=>c.ok).length;
   let cls='g',h='정상 — 이상 없음',sub='2초마다 DNS 숫자를 읽고 직접 조회해 보는 중',cur=0,fail=false,btn=[];
-  if(s.learning){cls='n';h='베이스라인 측정 중';sub='켠 뒤 20초 동안 평소 쿼리 수의 평균을 냄 · 탐지는 그 뒤부터';}
+  if(s.learning){cls='n';h='베이스라인 측정 중';sub='';}
   if(st=='NORMAL'&&s.can_inject&&!s.learning)btn=['inject','stop_inject'];
   const E=(s.analysis||{}).evidence||{},C=(E.candidates||[])[0];
   if(st=='PENDING_APPROVAL'){cls='o';cur=3;btn=['approve','reject'];
