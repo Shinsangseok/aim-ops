@@ -24,7 +24,7 @@ from .sources import BindSource, SshBlocker, SshInjector
 class NoAI:
     name = "off"
 
-    def start(self, prompt, now):
+    def start(self, prompt, now, **kw):
         job = ai_mod._Job(now, 0)
         job.done, job.error, job.elapsed = True, "AI 끔 (--no-ai)", 0.0
         return job

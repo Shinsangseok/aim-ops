@@ -5,8 +5,13 @@ import time
 
 
 class RealClock:
+    """프로그램을 켠 뒤 지난 초. 화면·실행 기록에 "몇 초째"로 보이게 함 (실제 시각은 감사 로그의 wall에 따로 남음)."""
+
+    def __init__(self):
+        self.t0 = time.monotonic()
+
     def now(self) -> float:
-        return time.time()
+        return round(time.monotonic() - self.t0, 1)
 
     def sleep(self, sec: float) -> None:
         time.sleep(sec)

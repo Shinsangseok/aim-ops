@@ -180,7 +180,7 @@ def _ssh(key: str, host: str, command: str, timeout: float = 5.0) -> str:
     """정해진 명령 한 줄만 보낸다. 상대 쪽은 forced command라서 이 문자열을 다시 검사한다."""
     args = [
         "ssh", "-i", key,
-        "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "GSSAPIAuthentication=no",
         "-o", "ConnectTimeout=3",
         "-o", "ControlMaster=auto", "-o", "ControlPath=/run/dnsguard/ssh-%r@%h",
         "-o", "ControlPersist=120",

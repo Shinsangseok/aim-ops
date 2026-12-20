@@ -3,6 +3,7 @@
 - 규칙 분석이 먼저 판단하고, AI는 같은 숫자를 보고 정해진 보기 중에서만 고른다.
 - AI 답은 화면에 "일치 ✔ / 불일치 ⚠"로만 쓰이고, 대응안·안전 검사를 바꾸지 않는다.
 - 25초 안에 답이 없거나 형식이 틀리면 "AI 응답 없음 → 규칙 판단으로 진행".
+- 사건이 끝나면 같은 모델에 인계 메모 초안도 맡긴다 (kind="memo", 검사는 memo.py).
 """
 from __future__ import annotations
 
@@ -102,20 +103,24 @@ class OllamaAI:
     def __init__(self, url=config.OLLAMA_URL, model=config.OLLAMA_MODEL, timeout=config.AI_TIMEOUT_SEC):
         self.url, self.model, self.timeout = url, model, timeout
 
-    def start(self, prompt: str, now: float) -> _Job:
-        job = _Job(now, self.timeout)
+    def start(self, prompt: str, now: float, kind: str = "check", timeout=None) -> _Job:
+        timeout = timeout or self.timeout
+        job = _Job(now, timeout)
         t0 = time.monotonic()
+        options = {"temperature": 0, "seed": 1}
+        if kind == "memo":
+            options["num_predict"] = config.MEMO_MAX_TOKENS   # 메모 길이 한도
 
         def run():
             body = json.dumps({
                 "model": self.model, "prompt": prompt, "stream": False,
                 "format": "json",            # 정해진 형식으로만 답하게
                 "think": False,              # 생각 모드 끔 (지원하는 모델만)
-                "options": {"temperature": 0, "seed": 1},
+                "options": options,
             }).encode()
             req = urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
                     raw = json.load(resp).get("response", "")
                 if not job.done:
                     job.raw, job.elapsed, job.done = raw, time.monotonic() - t0, True
@@ -128,25 +133,42 @@ class OllamaAI:
 
 
 class FakeAI:
-    """시뮬레이터용. 정해진 시간 뒤 정해진 답을 낸다. mode: match / mismatch / timeout / garbage"""
+    """시뮬레이터용. 정해진 시간 뒤 정해진 답을 낸다.
+    mode(교차 확인): match / mismatch / timeout / garbage
+    memo_mode(인계 메모): good / bad_number / ip / timeout"""
 
     name = "fake"
 
-    def __init__(self, delay: float = 12.0, mode: str = "match", timeout=config.AI_TIMEOUT_SEC):
-        self.delay, self.mode, self.timeout = delay, mode, timeout
-        self.rule = None   # 시뮬레이터가 규칙 판단을 넣어 줌 (match 흉내용)
+    def __init__(self, delay: float = 12.0, mode: str = "match", timeout=config.AI_TIMEOUT_SEC,
+                 memo_mode: str = "good"):
+        self.delay, self.mode, self.timeout, self.memo_mode = delay, mode, timeout, memo_mode
+        self.rule = None        # 시뮬레이터가 규칙 판단을 넣어 줌 (match 흉내용)
+        self.memo_data = None   # 사건 사실 (메모 흉내용)
 
-    def start(self, prompt: str, now: float):
+    def start(self, prompt: str, now: float, kind: str = "check", timeout=None):
         fake = self
+        mode = fake.memo_mode if kind == "memo" else fake.mode
 
         class Job(_Job):
             def poll(self, t):
-                if not self.done and fake.mode != "timeout" and t - self.started >= fake.delay:
+                if not self.done and mode != "timeout" and t - self.started >= fake.delay:
                     self.done, self.elapsed = True, fake.delay
-                    self.raw = fake._answer()
+                    self.raw = fake._memo() if kind == "memo" else fake._answer()
                 return _Job.poll(self, t)
 
-        return Job(now, self.timeout)
+        return Job(now, timeout or self.timeout)
+
+    def _memo(self) -> str:
+        d = self.memo_data or {}
+        text = ("켠 뒤 %s초에 %s을 탐지했고, 질문의 %s%%가 %s에서 왔습니다. 사람 결정: %s, 복구 확인: %s. "
+                "남은 일: %s." % (d.get("detected_at_sec"), d.get("attack"), d.get("source_share_pct", 0),
+                                      d.get("source"), d.get("human_decision"), d.get("recovery_check"),
+                                      ", ".join(d.get("follow_up", []))))
+        if self.memo_mode == "bad_number":
+            text += " 영향받은 서버는 17대입니다."        # 기록에 없는 숫자
+        if self.memo_mode == "ip":
+            text += " 출처 주소는 10.10.10.20입니다."     # 주소를 쓰면 안 됨
+        return json.dumps({"memo": text}, ensure_ascii=False)
 
     def _answer(self) -> str:
         r = self.rule or {"attack": "RANDOM_SUBDOMAIN", "source": "SRC_1", "action": "BLOCK"}

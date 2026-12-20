@@ -1,0 +1,12 @@
+; lab-dns only: copy of server-dns aim.internal.zone (2026-12-20), ns1 changed to 10.10.10.10
+$TTL 300
+@ IN SOA ns1.aim.internal. admin.aim.internal. ( 1 3600 600 604800 300 )
+  IN NS ns1.aim.internal.
+ns1     IN A 10.10.10.10
+vpn     IN A 10.10.1.77
+gitea   IN A 10.10.2.12
+jenkins IN A 10.10.2.12
+zot     IN A 10.10.2.12
+sonar   IN A 10.10.2.12
+grafana IN A 10.10.2.12
+argocd  IN A 10.10.2.12

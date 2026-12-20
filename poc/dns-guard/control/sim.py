@@ -67,6 +67,26 @@ SCENARIOS = {
         "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
         "ai_mode": "garbage", "approve_after": 16, "end": 140,
     },
+    "late_approve": {
+        "desc": "12-20 실측 재현: 승인이 늦어 폭주(120초)가 먼저 멈춤 → 늦은 승인은 거절(멈춘 서버를 막지 않음) → 사람이 '사건 종료' → 사실 표 + 메모",
+        "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
+        "approve_after": 145, "close_if_refused": True, "end": 320,
+    },
+    "ends_at_approval": {
+        "desc": "승인하는 순간 폭주가 끝남 (멈춘 지 10초 전) → 차단은 됐지만 효과를 숫자로 확인 못 함 → '차단으로 복구'로 기록하지 않음",
+        "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
+        "approve_after": 118, "end": 260,
+    },
+    "memo_bad": {
+        "desc": "기본 흐름 + AI 인계 메모에 기록에 없는 숫자가 섞임 → 초안을 버리고 사실 표만 남김",
+        "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
+        "memo_mode": "bad_number", "approve_after": 12, "end": 420,
+    },
+    "unblock_early": {
+        "desc": "복구 확인 직후 사람이 차단을 풂 (폭주는 아직 계속) → 몇 초 뒤 새 사건으로 다시 탐지 → 첫 사건의 사실 표·메모는 그대로 남음",
+        "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
+        "approve_after": 12, "max_approvals": 1, "unblock_on_recover": True, "end": 260,
+    },
     "reject": {
         "desc": "사람이 대응안을 거부 → 운영자 판단 필요 (아무것도 실행 안 함)",
         "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
@@ -79,7 +99,7 @@ def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0,
     os.makedirs(out_dir, exist_ok=True)
     clock = SimClock(start=0.0, speed=speed)
     world = FakeWorld(clock, {"attacks": [dict(a) for a in sc["attacks"]] if not web else []})
-    ai = FakeAI(delay=sc.get("ai_delay", 12.0), mode=sc.get("ai_mode", "match"))
+    ai = FakeAI(delay=sc.get("ai_delay", 12.0), mode=sc.get("ai_mode", "match"), memo_mode=sc.get("memo_mode", "good"))
     db = os.path.join(out_dir, "sim-%s.sqlite" % name)
     rec = os.path.join(out_dir, "sim-%s.jsonl" % name)
     for p in (db, rec):
@@ -101,9 +121,15 @@ def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0,
         return eng
 
     pending_since = None
+    approvals = 0
     while clock.now() < sc["end"]:
         eng.tick()
         st = eng.state
+        if st == "RECOVERED" and sc.get("unblock_on_recover"):
+            eng.unblock("operator-sim")
+            st = eng.state
+        if st == "PENDING_APPROVAL" and approvals >= sc.get("max_approvals", 99):
+            st = "WAIT"   # 사람이 더 누르지 않음
         if st in ("PENDING_APPROVAL", "PENDING_EXTEND"):
             pending_since = pending_since if pending_since is not None else clock.now()
             wait = sc["approve_after"] if st == "PENDING_APPROVAL" else 5
@@ -111,7 +137,10 @@ def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0,
                 if sc.get("reject"):
                     eng.reject("operator-sim")
                 elif st == "PENDING_APPROVAL" or sc.get("approve_extend"):
-                    eng.approve("operator-sim")
+                    r = eng.approve("operator-sim")
+                    approvals += 1
+                    if not r["ok"] and eng.state == "PENDING_APPROVAL" and sc.get("close_if_refused"):
+                        eng.close("operator-sim")
                 else:
                     eng.reject("operator-sim")
                 pending_since = None

@@ -28,17 +28,21 @@ class VerifyTest(unittest.TestCase):
     def test_checks_detail(self):
         probes = [{"name": "a", "ok": True, "ms": 3.0}] * 6
         stats = {"nx_rate": 1.0}
-        r = verify.checks("10.10.10.20", 100, 500, {"10.10.1.77": 10}, stats, 0.5, probes)
+        r = verify.checks("10.10.10.20", 100, 5000, {"10.10.1.77": 10}, stats, 0.5, probes, blocked_rate=2400)
         self.assertTrue(all(c["ok"] for c in r))
+        # 12-20 실측: 폭주가 이미 멈추고 평소 질문(초당 20건)만 막히면 ① 실패
+        r = verify.checks("10.10.10.20", 100, 546, {}, stats, 0.5, probes, blocked_rate=20)
+        self.assertFalse(r[0]["ok"])
+        self.assertTrue(r[1]["ok"] and r[2]["ok"])
         # 차단 대상이 아직 BIND 기록에 보이면 ① 실패
-        r = verify.checks("10.10.10.20", 100, 500, {"10.10.10.20": 3}, stats, 0.5, probes)
+        r = verify.checks("10.10.10.20", 100, 5000, {"10.10.10.20": 3}, stats, 0.5, probes, blocked_rate=2400)
         self.assertFalse(r[0]["ok"])
         # 막힌 수가 안 오르면 ① 실패 (차단이 실제로 걸렸는지 모름)
         r = verify.checks("10.10.10.20", 500, 500, {}, stats, 0.5, probes)
         self.assertFalse(r[0]["ok"])
         # 조회 하나 실패 → ③ 실패 (99% 기준)
         bad = probes[:5] + [{"name": "f", "ok": False, "ms": 1000.0}]
-        r = verify.checks("10.10.10.20", 100, 500, {}, stats, 0.5, bad)
+        r = verify.checks("10.10.10.20", 100, 5000, {}, stats, 0.5, bad, blocked_rate=2400)
         self.assertFalse(r[2]["ok"])
 
 

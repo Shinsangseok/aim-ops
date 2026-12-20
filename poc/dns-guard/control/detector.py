@@ -58,7 +58,7 @@ class Detector:
             reasons.append("없는 이름 비율 %.0f%% ≥ %.0f%%" % (stats["nx_ratio"] * 100, self.cfg.NX_RATIO_MIN * 100))
         anomalous = hi_qps and hi_nx
         self.streak = self.streak + 1 if anomalous else 0
-        if not anomalous and not hi_qps and learn:
+        if not anomalous and not hi_qps and not hi_nx and learn:   # 폭주가 막 시작될 때(평균이 아직 기준 아래)도 배우지 않음
             self._learn(stats, alpha=0.05)
         return {"anomalous": anomalous, "detected": self.streak >= self.cfg.CONSECUTIVE, "reasons": reasons}
 

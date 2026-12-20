@@ -38,6 +38,8 @@ RECHECK_FLOOD_QPS = 200.0    # 재확인 때 막힌 질문이 초당 이만큼 �
 VERIFY_HOLD_SEC = 10         # 복구 기준 유지 시간
 VERIFY_TIMEOUT_SEC = 60      # 이 안에 통과 못 하면 "운영자 판단 필요"
 AI_TIMEOUT_SEC = 25          # AI 답 대기 한도
+MEMO_TIMEOUT_SEC = 90        # 사건이 끝난 뒤 인계 메모 초안 대기 한도 (급하지 않은 일이라 길게)
+MEMO_MAX_TOKENS = 400        # 메모 길이 한도
 
 # ---- 탐지 기준 (요약본 4-6) ----
 QPS_FACTOR = 3.0             # 평소의 3배 이상

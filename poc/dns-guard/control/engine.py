@@ -7,6 +7,9 @@
   RECOVERED         복구 확인 통과. 차단은 기한까지 유지
   PENDING_EXTEND    만료 1분 전 재확인에서 막힌 질문이 계속 → 연장 승인 대기
   NEEDS_OPERATOR    실행할 대응안 없음 / 사람이 거부 / 복구 확인 실패 → 사람이 판단
+
+승인 대기 중 폭주가 10초 넘게 멈추면 승인은 거절하고(멈춘 서버를 막지 않음), 사람이 '사건 종료'로 끝낸다.
+사건이 끝나면 기록에서 사실 표를 뽑고, AI가 있으면 인계 메모 초안을 쓰게 한다 (memo.py).
 """
 from __future__ import annotations
 
@@ -15,6 +18,7 @@ from collections import deque
 
 from . import ai as ai_mod
 from . import config, safety, verify
+from . import memo as memo_mod
 from .analyzer import analyze
 from .detector import Detector, candidates
 from .text import KIND_KO, describe
@@ -40,6 +44,10 @@ class Engine:
         self._reset_incident()
         self.last = {}                     # 화면용 마지막 숫자
         self.hits_hist = deque(maxlen=64)  # (t, 막힌 수)
+        # 사건이 끝난 뒤 사실 표 + AI 인계 메모 초안. 다음 사건이 바로 시작돼도 지우지 않고 끝까지 받는다
+        self.memo = None
+        self.memo_job = None
+        self.memo_facts = None
 
     def _reset_incident(self):
         self.cands = []
@@ -55,10 +63,12 @@ class Engine:
         self.recheck_done = False
         self.times = {}
         self.need_reason = None
+        self.quiet_since = None            # 승인 대기 중 폭주가 멈춘 시각
+        self.subsided_logged = False
 
     # ------------------------------------------------------------------
-    def ev(self, kind: str, data: dict, actor: str = "system") -> None:
-        self.audit.event(self.clock.now(), self.incident or None, kind, actor, data)
+    def ev(self, kind: str, data: dict, actor: str = "system", incident=None) -> None:
+        self.audit.event(self.clock.now(), incident or self.incident or None, kind, actor, data)
 
     def _set(self, state: str, why: str = "") -> None:
         if state != self.state:
@@ -81,15 +91,31 @@ class Engine:
             stats = self.det.update(now, counters)
             j = self.det.judge(stats, learn=(self.state == "NORMAL"))
             self._poll_ai(now)
+            self._poll_memo(now)
 
             if self.state == "NORMAL" and j["detected"]:
                 self._on_detect(now, stats, j, src)
+            elif self.state == "PENDING_APPROVAL":
+                self._watch_subside(now, stats)
             elif self.state == "VERIFYING":
                 self._on_verify(now, stats, src, probes, hits)
             if self.block:
                 self._on_block_timer(now)
 
             self._record(now, stats, src, probes, hits, j)
+
+    def _watch_subside(self, now, stats):
+        """승인 대기 중 폭주가 멈추면 알린다. 상태는 바꾸지 않음 (판단은 사람이)."""
+        if stats is None:
+            return
+        if stats["qps"] < self.det.threshold_qps():
+            if self.quiet_since is None:
+                self.quiet_since = now
+            if not self.subsided_logged and now - self.quiet_since >= self.cfg.WINDOW_SEC:
+                self.subsided_logged = True
+                self.ev("ATTACK_SUBSIDED", {"qps": round(stats["qps"]), "quiet_sec": round(now - self.quiet_since)})
+        else:
+            self.quiet_since = None
 
     # ---- 탐지 → 분석 → 안전 검사 → (AI 교차 확인 시작) ----
     def _on_detect(self, now, stats, j, src):
@@ -106,8 +132,8 @@ class Engine:
                              "evidence": self.analysis["evidence"],
                              "proposals": [p["label"] for p in self.analysis["proposals"]]})
         self.chosen, self.safety_results = safety.pick(self.analysis["proposals"], self.cands, self.cfg)
-        self.ev("SAFETY", {"results": [{"rank": r["rank"], "label": r["label"], "ok": r["ok"],
-                                        "reason": r["reason"]} for r in self.safety_results]})
+        self.ev("SAFETY", {"results": [{"rank": r["rank"], "label": r["label"], "action": r["action"],
+                                        "ok": r["ok"], "reason": r["reason"]} for r in self.safety_results]})
         prompt, self.ai_sources = ai_mod.build_prompt(self.analysis)
         if hasattr(self.ai, "rule"):
             self.ai.rule = {k: self.analysis[k] for k in ("attack", "source", "action")}
@@ -128,7 +154,10 @@ class Engine:
             return
         ans = ai_mod.parse_answer(r["raw"], self.ai_sources) if r["raw"] is not None else None
         rule = {k: self.analysis[k] for k in ("attack", "source", "action")}
-        cmp = ai_mod.compare(rule, ans, answered=r["raw"] is not None)
+        if getattr(self.ai, "name", "") == "off":
+            cmp = {"status": "OFF", "text": "AI 끔 (--no-ai) → 규칙 판단으로 진행"}
+        else:
+            cmp = ai_mod.compare(rule, ans, answered=r["raw"] is not None)
         self.ai_result = {**cmp, "answer": ans, "elapsed": round(r["elapsed"] or 0, 1),
                           "error": r["error"], "raw": (r["raw"] or "")[:500]}
         self.ev("AI_RESULT", self.ai_result)
@@ -138,6 +167,12 @@ class Engine:
         with self.lock:
             now = self.clock.now()
             if self.state == "PENDING_APPROVAL":
+                q = self._quiet_sec(now)
+                if q is not None and q >= self.cfg.WINDOW_SEC:
+                    # 멈춘 폭주는 막지 않는다: 지금 막으면 그 서버의 평소 질문만 막힘 (12-20 실측)
+                    reason = "폭주가 %d초째 멈춰 있어 차단하지 않음 (지금 막으면 정상 질문만 막힘)" % q
+                    self.ev("APPROVE_REFUSED", {"reason": reason, "quiet_sec": q}, actor=operator)
+                    return {"ok": False, "error": reason}
                 return self._do_block(now, operator)
             if self.state == "PENDING_EXTEND":
                 return self._do_extend(now, operator)
@@ -161,12 +196,14 @@ class Engine:
             if not self.block:
                 return {"ok": False, "error": "차단 중인 대상 없음"}
             ip = self.block["ip"]
+            rate = round(self._hits_rising(self.clock.now()) / self.cfg.WINDOW_SEC)   # 풀기 직전 막히던 질문 (초당)
             try:
                 self.blocker.unblock(ip)
             except Exception as exc:
                 self.ev("UNBLOCK_ERROR", {"ip": ip, "error": str(exc)[:200]}, actor=operator)
                 return {"ok": False, "error": "해제 실패"}
-            self.ev("UNBLOCKED", {"ip": ip, "name": config.host_name(ip)}, actor=operator)
+            self.ev("UNBLOCKED", {"ip": ip, "name": config.host_name(ip), "blocked_qps": rate,
+                                  "flood_qps": self.cfg.RECHECK_FLOOD_QPS}, actor=operator)
             self.block = None
             if self.state in ("VERIFYING", "PENDING_EXTEND"):
                 self.need_reason = "복구 확인 전에 사람이 차단을 풀었음"
@@ -176,8 +213,14 @@ class Engine:
             return {"ok": True}
 
     def close(self, operator: str) -> dict:
-        """운영자 판단 필요 상태를 사람이 끝낸다. 복구 확인이 안 됐으면 '확인 안 됨'으로 남긴다."""
+        """운영자 판단 필요 상태, 또는 승인 대기 중 폭주가 스스로 멈춘 사건을 사람이 끝낸다."""
         with self.lock:
+            q = self._quiet_sec(self.clock.now())
+            if self.state == "PENDING_APPROVAL" and q is not None and q >= self.cfg.WINDOW_SEC:
+                self.ev("CLOSED_BY_OPERATOR", {"verified": False, "note": "폭주가 스스로 멈춰 조치 없이 종료",
+                                               "quiet_sec": q}, actor=operator)
+                self._close("폭주가 스스로 멈춤 → 조치 없이 종료")
+                return {"ok": True}
             if self.state != "NEEDS_OPERATOR":
                 return {"ok": False, "error": "끝낼 사건 없음"}
             self.ev("CLOSED_BY_OPERATOR", {"verified": False, "note": "복구 확인 없이 사람이 종료"}, actor=operator)
@@ -256,7 +299,9 @@ class Engine:
     # ---- 복구 확인 ----
     def _on_verify(self, now, stats, src, probes, hits):
         b = self.block
-        self.checks = verify.checks(b["ip"], b["hits0"], hits, src["counts"], stats, self.det.base_nx, probes, self.cfg)
+        rate = self._hits_rising(now) / self.cfg.WINDOW_SEC
+        self.checks = verify.checks(b["ip"], b["hits0"], hits, src["counts"], stats, self.det.base_nx, probes, self.cfg,
+                                    blocked_rate=rate)
         r = self.verifier.step(now, self.checks)
         if r == "PASS":
             self.times["recovered"] = now
@@ -266,7 +311,12 @@ class Engine:
             self._set("RECOVERED", "복구 확인 3가지 10초 유지")
         elif r == "FAIL":
             self.ev("VERIFY_FAILED", {"checks": self.checks})
-            self.need_reason = "복구 확인 실패 (%d초 안에 통과 못 함)" % self.cfg.VERIFY_TIMEOUT_SEC
+            c1, c2, c3 = self.checks
+            if not c1["ok"] and c2["ok"] and c3["ok"] and src["counts"].get(b["ip"], 0) == 0:
+                self.need_reason = ("폭주가 이미 멈춘 것으로 보임: DNS는 정상이지만 차단 효과를 숫자로 확인할 수 없음. "
+                                    "'차단으로 복구'로 기록하지 않음")
+            else:
+                self.need_reason = "복구 확인 실패 (%d초 안에 통과 못 함)" % self.cfg.VERIFY_TIMEOUT_SEC
             self._set("NEEDS_OPERATOR", self.need_reason)
 
     # ---- 만료 1분 전 재확인, 만료 ----
@@ -299,10 +349,50 @@ class Engine:
                 self.need_reason = "최대 차단 기한 도달, 공격 계속 → 격리 필요"
                 self._set("NEEDS_OPERATOR", self.need_reason)
 
+    def _quiet_sec(self, now):
+        if self.state != "PENDING_APPROVAL" or self.quiet_since is None:
+            return None
+        return round(now - self.quiet_since)
+
     def _close(self, why: str):
-        self.ev("INCIDENT_CLOSED", {"why": why, "verified": "recovered" in self.times})
+        self.ev("INCIDENT_CLOSED", {"why": why, "verified": "recovered" in self.times,
+                                    "probe_ok": self.last.get("probe_ok"), "probe_ms": self.last.get("probe_ms")})
         self._set("NORMAL", why)
         self.det.reset_streak()
+        self._start_memo()
+
+    # ---- 사건이 끝나면: 사실 표(프로그램) + 인계 메모 초안(AI) ----
+    def _start_memo(self):
+        now = self.clock.now()
+        facts = memo_mod.build_facts(self.audit.events, self.incident, self.cfg)
+        if facts is None:
+            return
+        self.memo_facts = facts
+        self.memo = {"incident": self.incident, "rows": facts["rows"], "status": "WRITING",
+                     "text": None, "problems": [], "elapsed": None}
+        self.ev("SUMMARY", {"rows": facts["rows"], "data": facts["data"]})
+        if getattr(self.ai, "name", "") == "off":
+            self.memo["status"] = "OFF"
+            return
+        if hasattr(self.ai, "memo_data"):
+            self.ai.memo_data = facts["data"]
+        prompt = memo_mod.build_prompt(facts["data"])
+        self.memo_job = self.ai.start(prompt, now, kind="memo", timeout=self.cfg.MEMO_TIMEOUT_SEC)
+        self.ev("MEMO_ASKED", {"ai": self.ai.name, "model": getattr(self.ai, "model", None),
+                               "prompt_version": memo_mod.PROMPT_VERSION, "prompt": prompt})
+
+    def _poll_memo(self, now):
+        if not self.memo_job:
+            return
+        r = self.memo_job.poll(now)
+        if r is None:
+            return
+        self.memo_job = None
+        res = memo_mod.read_answer(r["raw"], self.memo_facts)
+        self.memo.update(status=res["status"], text=res["text"], problems=res["problems"],
+                         elapsed=round(r["elapsed"] or 0, 1))
+        self.ev("MEMO_RESULT", {**res, "elapsed": self.memo["elapsed"], "error": r["error"],
+                                "raw": (r["raw"] or "")[:1000]}, incident=self.memo["incident"])   # 메모가 늦게 와도 원래 사건에 기록
 
     # ---- 기록과 화면 ----
     def _record(self, now, stats, src, probes, hits, j):
@@ -327,6 +417,8 @@ class Engine:
             block = None
             if self.block:
                 block = {"ip": self.block["ip"], "name": config.host_name(self.block["ip"]),
+                         "blocked_qps": round(self._hits_rising(now) / self.cfg.WINDOW_SEC),
+                         "flood_qps": self.cfg.RECHECK_FLOOD_QPS,
                          "left_sec": max(0, round(self.block["expires"] - now)),
                          "total_sec": round(self.block["expires"] - self.block["first"])}
             return {
@@ -340,8 +432,12 @@ class Engine:
                 "ai": self.ai_result, "block": block, "checks": self.checks,
                 "need_reason": self.need_reason if self.state == "NEEDS_OPERATOR" else None,
                 "events": [{"t": e["t"], "kind": KIND_KO.get(e["kind"], e["kind"]), "actor": e["actor"],
-                            "text": describe(e)} for e in self.audit.events[-25:] if e["kind"] != "AI_ASKED"],
+                            "text": describe(e)} for e in self.audit.events[-25:]
+                           if e["kind"] not in ("AI_ASKED", "MEMO_ASKED")],
                 "can_inject": self.injector is not None,
+                "quiet_sec": self._quiet_sec(now),
+                "quiet_min": self.cfg.WINDOW_SEC,
+                "memo": self.memo,
             }
 
     def run(self, stop: threading.Event, until: float | None = None) -> None:

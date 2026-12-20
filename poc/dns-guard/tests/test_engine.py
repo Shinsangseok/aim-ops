@@ -51,6 +51,58 @@ class EngineFlowTest(unittest.TestCase):
         self.assertNotIn("RECOVERED", kinds(eng))
         self.assertEqual(eng.state, "NEEDS_OPERATOR")
 
+    def test_late_approval_refused_after_flood_stops(self):
+        # 12-20 실측: 폭주가 끝난 뒤 승인 → 평소 질문만 막혔음. 이제는 늦은 승인을 거절하고 차단하지 않는다
+        eng = self.run_sc("late_approve")
+        k = kinds(eng)
+        self.assertIn("ATTACK_SUBSIDED", k)            # 승인 대기 화면에서 먼저 알림
+        self.assertIn("APPROVE_REFUSED", k)
+        self.assertNotIn("BLOCKED", k)
+        self.assertNotIn("RECOVERED", k)
+        self.assertEqual(eng.state, "NORMAL")          # 사람이 '사건 종료'로 끝냄
+        closed = next(e for e in eng.audit.events if e["kind"] == "INCIDENT_CLOSED")
+        self.assertFalse(closed["data"]["verified"])
+
+    def test_flood_ending_at_approval_not_counted_as_block_recovery(self):
+        # 승인 순간 폭주가 끝남 (멈춘 지 10초 전이라 승인은 됨) → 차단 효과를 숫자로 확인 못 함
+        eng = self.run_sc("ends_at_approval")
+        self.assertIn("BLOCKED", kinds(eng))
+        self.assertEqual(eng.state, "NEEDS_OPERATOR")
+        self.assertIn("폭주가 이미 멈춘", eng.need_reason)
+        self.assertNotIn("RECOVERED", kinds(eng))
+
+    def test_memo_after_incident(self):
+        eng = self.run_sc("main")
+        summ = next(e for e in eng.audit.events if e["kind"] == "SUMMARY")
+        det = next(e for e in eng.audit.events if e["kind"] == "DETECTED")
+        self.assertEqual(summ["data"]["data"]["queries_per_sec_at_detection"], det["data"]["qps"])  # 표 숫자 = 기록 숫자
+        self.assertEqual(summ["data"]["data"]["recovery_check"], "통과")
+        self.assertNotIn("10.10.10.20", eng.memo_facts["data"].__repr__())   # AI에게 주는 사실에는 주소 없음
+        res = next(e for e in eng.audit.events if e["kind"] == "MEMO_RESULT")
+        self.assertEqual(res["data"]["status"], "OK")
+        self.assertEqual(eng.snapshot()["memo"]["status"], "OK")
+
+    def test_unblock_during_flood_detects_again_and_keeps_first_memo(self):
+        # 12-20 실측: 복구 확인 뒤 폭주가 끝나기 전에 풀었더니 다시 '사람 승인'으로 감
+        eng = self.run_sc("unblock_early")
+        unb = next(e for e in eng.audit.events if e["kind"] == "UNBLOCKED")
+        self.assertGreaterEqual(unb["data"]["blocked_qps"], 200)              # 풀 때 폭주가 아직 막히고 있었음
+        self.assertEqual(eng.incident, 2)                                     # 새 사건으로 다시 탐지
+        memo1 = [e for e in eng.audit.events if e["kind"] == "MEMO_RESULT" and e["incident"] == 1]
+        self.assertTrue(memo1)                                                # 첫 사건 메모가 지워지지 않음
+        summ = next(e for e in eng.audit.events if e["kind"] == "SUMMARY" and e["incident"] == 1)
+        self.assertTrue(summ["data"]["data"]["flood_running_at_unblock"])
+        blk = next(e for e in eng.audit.events if e["kind"] == "BLOCKED")
+        self.assertEqual(summ["data"]["data"]["block_limit_sec"], 300)                  # 기한
+        self.assertEqual(summ["data"]["data"]["block_actual_sec"], round(unb["t"] - blk["t"]))   # 실제 (기한과 섞지 않음)
+
+    def test_memo_with_wrong_number_is_discarded(self):
+        eng = self.run_sc("memo_bad")
+        res = next(e for e in eng.audit.events if e["kind"] == "MEMO_RESULT")
+        self.assertEqual(res["data"]["status"], "REJECTED")
+        self.assertIsNone(res["data"]["text"])
+        self.assertTrue(eng.snapshot()["memo"]["rows"])   # 사실 표는 남음
+
     def test_extension_capped_at_15min(self):
         eng = self.run_sc("persist")
         ext = [e for e in eng.audit.events if e["kind"] == "EXTENDED"]
