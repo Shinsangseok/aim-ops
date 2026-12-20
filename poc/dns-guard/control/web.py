@@ -78,7 +78,7 @@ header{display:flex;gap:10px;align-items:center;padding:10px 24px;background:#1d
 header b{font-size:16px}.tag{padding:1px 8px;border-radius:10px;background:#444c57;font-size:12px}#clock{margin-left:auto;color:#aab2bd}
 .wrap{max-width:1100px;margin:0 auto;padding:18px 24px}
 #banner{border-radius:12px;padding:18px 22px;margin-bottom:14px}
-#headline{font-size:24px;font-weight:700}#sub{margin-top:4px;font-size:15px}
+#headline{font-size:24px;font-weight:700}#sub{margin-top:4px;font-size:15px;white-space:pre-line}
 .g{background:var(--okbg);color:var(--ok)}.o{background:var(--warnbg);color:var(--warn)}.r{background:var(--badbg);color:var(--bad)}.b{background:var(--accbg);color:var(--acc)}.n{background:#eceef1;color:var(--mute)}
 #steps{display:flex;gap:6px;margin-bottom:14px}
 .step{flex:1;text-align:center;padding:7px 4px;border-radius:8px;background:#e9ecf0;color:#8a939e;font-size:13px;font-weight:600}
@@ -143,10 +143,14 @@ async function refresh(){
   if(st=='NORMAL'&&s.can_inject&&!s.learning)btn=['inject','stop_inject'];
   const E=(s.analysis||{}).evidence||{},C=(E.candidates||[])[0];
   if(st=='PENDING_APPROVAL'){cls='o';cur=3;btn=['approve','reject'];
-    h=C?'폭주 감지 — 쿼리의 '+Math.round(C.share*100)+'%가 한 곳에서 옴: '+C.ip+' ('+C.name+')':'폭주 감지';
-    sub='제안: 이 출발지만 5분 차단할까요?'+(rej?' · '+rej.label+'은(는) 안전 검사에서 거절 ('+rej.reason.split(': ').pop()+')':'')+' · '+(ai||'AI 확인 중…');
+    h=((s.analysis||{}).attack_ko||'폭주 탐지')+' — 승인 대기';
+    // 출처는 비율 대신 지금 초당 건수로 보인다 (비율은 반올림하면 99.9%가 100%로 보임, 12-20 실측). 비율 기준(50%)은 안전 검사 기록에 남음
+    // 탐지 순간 값은 폭주가 막 시작된 구간이 섞여 낮으므로, 옆 '쿼리 수' 칸과 같은 지금 값(최근 10초)을 쓴다
+    const sq=(L.src_qps||{})[C&&C.ip];
+    sub=(C?'출처 후보: '+C.ip+' ('+C.name+')'+(sq!=null?' · 이 주소의 쿼리 지금 초당 '+sq.toLocaleString()+'건':''):'출처 후보 없음')+
+        '\n조치안: 이 출발지만 5분 차단 (승인하면 실행)'+(rej?' · 안전 검사 탈락: '+rej.label+' — '+rej.reason.split(': ').pop():'')+' · '+(ai||'AI 확인 중…');
     if(s.quiet_sec!=null&&s.quiet_sec>=s.quiet_min){h='폭주가 '+s.quiet_sec+'초째 멈춤 — 차단하지 않아도 됨';sub='멈춘 서버를 막으면 정상 쿼리만 막혀서 승인은 잠금 · \'사건 종료\'를 누르면 조치 없이 끝남 (다시 폭주하면 새로 탐지)';btn=['close'];}}
-  if(st=='PENDING_EXTEND'){cls='o';h='폭주가 계속됨 — 차단을 연장할까요?';sub='연장은 최대 15분까지';cur=3;btn=['approve','reject','unblock'];}
+  if(st=='PENDING_EXTEND'){cls='o';h='폭주 계속 — 차단 연장 승인 대기';sub='막힌 쿼리가 계속 들어옴 · 연장은 5분씩, 처음 차단부터 최대 15분';cur=3;btn=['approve','reject','unblock'];}
   if(st=='VERIFYING'){cls='b';h='차단 중 — 복구 확인 중 ('+pass+'/3)';sub='3가지를 10초 동안 유지해야 통과';cur=5;btn=['unblock'];}
   if(st=='RECOVERED'){cls='g';h='복구 확인됨';sub=B?B.name+'('+B.ip+') 차단 유지 · 남은 '+mmss(B.left_sec):'';cur=6;btn=B?['unblock']:[];
     if(B&&B.blocked_qps>=B.flood_qps)sub+=' · 지금도 폭주를 막는 중 (초당 '+B.blocked_qps.toLocaleString()+'건): 지금 풀면 다시 들어와서 새 사건으로 탐지됨';

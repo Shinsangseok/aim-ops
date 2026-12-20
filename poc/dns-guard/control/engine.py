@@ -426,6 +426,9 @@ class Engine:
                "nx_ratio": round(stats["nx_ratio"], 3) if stats else None,
                "base_qps": round(self.det.base_qps, 1) if self.det.base_qps is not None else None,
                "shares": shares,
+               # 출발지별 지금 초당 쿼리 수 (최근 10초 평균, 많은 순 4곳). 승인 화면의 "이 주소의 쿼리 초당 N건"
+               "src_qps": {ip: round(n / self.cfg.WINDOW_SEC) for ip, n in
+                           sorted(src["counts"].items(), key=lambda kv: -kv[1])[:4]},
                "probe_ok": "%d/%d" % (len(oks), len(probes)),
                "probe_ms": round(sum(p["ms"] for p in oks) / len(oks), 1) if oks else None,
                "blocked_hits": hits, "anomalous": j["anomalous"]}
@@ -447,7 +450,7 @@ class Engine:
                 "now": round(now, 1), "state": self.state, "state_ko": STATE_KO[self.state],
                 "learning": self.det.learning(now), "incident": self.incident,
                 "last": self.last, "threshold_qps": round(self.det.threshold_qps()),
-                "analysis": self.analysis and {k: self.analysis[k] for k in ("summary", "evidence")},
+                "analysis": self.analysis and {k: self.analysis[k] for k in ("summary", "evidence", "attack_ko")},
                 "safety": self.safety_results and [{k: r[k] for k in ("rank", "label", "ok", "reason")}
                                                    for r in self.safety_results],
                 "chosen": self.chosen and self.chosen["label"],

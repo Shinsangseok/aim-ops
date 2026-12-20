@@ -58,5 +58,14 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual([r["ok"] for r in results], [False, True, True])
 
 
+class SharePct(unittest.TestCase):
+    def test_not_all_is_not_100(self):
+        # 12-20 실측 화면: 99.9%가 반올림돼 "100%"로 보였음. 진짜 전부일 때만 100%
+        from control.analyzer import share_pct
+        self.assertEqual(share_pct(0.9988), 99)
+        self.assertEqual(share_pct(1.0), 100)
+        self.assertEqual(share_pct(0.98), 98)
+
+
 if __name__ == "__main__":
     unittest.main()

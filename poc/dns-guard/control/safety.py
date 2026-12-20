@@ -7,6 +7,7 @@ from __future__ import annotations
 import ipaddress
 
 from . import config
+from .analyzer import share_pct
 
 # 자동으로 제안해 사람 승인까지 갈 수 있는 조치. 그 밖은 모두 거부.
 ALLOWED_ACTIONS = {"BLOCK_SRC"}
@@ -40,7 +41,7 @@ def check(proposal: dict, cands: list, cfg=config) -> dict:
         return _result(checks)
 
     if not add("후보 비중", cand["share"] >= cfg.SOURCE_SHARE_MIN,
-               "쿼리의 %.0f%% (기준 %.0f%%)" % (cand["share"] * 100, cfg.SOURCE_SHARE_MIN * 100)):
+               "쿼리의 %d%% (기준 %.0f%%)" % (share_pct(cand["share"]), cfg.SOURCE_SHARE_MIN * 100)):
         return _result(checks)
 
     try:

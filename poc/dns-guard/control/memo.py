@@ -14,6 +14,7 @@ import json
 import re
 
 from . import config
+from .analyzer import share_pct
 
 PROMPT_VERSION = "memo-v3"   # v2: 항목 이름을 한국어로, 값에 단위 (12-20 실측에서 단위·뜻 혼동) / v3: 용어를 쿼리·NXDOMAIN으로
 
@@ -99,7 +100,7 @@ def build_facts(events: list, incident: int, cfg=config):
         "source": src if cand else "NONE",
     }
     if cand:
-        d["source_share_pct"] = round(cand["share"] * 100)
+        d["source_share_pct"] = share_pct(cand["share"])
     d["proposal"] = ("%s만 %d분 차단" % (src, cfg.BLOCK_TTL_SEC // 60)) if (cand and safety_ok) else "실행할 대응안 없음"
     d["ai_crosscheck"] = AI_KO.get(ai_r["data"]["status"], "기록 없음") if ai_r else "기록 없음"
     d["flood_stopped_before_decision"] = bool(sub)

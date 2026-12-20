@@ -11,6 +11,12 @@ ACTIONS = {
 }
 
 
+def share_pct(share: float) -> int:
+    """비중을 % 정수로. 진짜 전부가 아니면 100%로 올려 쓰지 않는다 (99.9%를 "100%"로 보이면 틀린 말이 됨)."""
+    p = round(share * 100)
+    return 99 if p >= 100 and share < 1 else p
+
+
 def analyze(stats: dict, base_qps: float, base_nx: float, cands: list, names: list) -> dict:
     """규칙 판단 + 대응안(순위). 결과는 화면·AI 교차 확인·감사 로그에 그대로 쓴다."""
     src1 = cands[0] if cands else None
@@ -53,7 +59,7 @@ def analyze(stats: dict, base_qps: float, base_nx: float, cands: list, names: li
 def _summary(attack_ko: str, src1, concentrated: bool) -> str:
     # 한국어 문장은 프로그램이 틀에 채운다 (AI가 쓰지 않음, llm-choice.md 4-2)
     if concentrated:
-        return "%s, 출처 %s = %s(쿼리의 %.0f%%)" % (attack_ko, src1["id"], src1["name"], src1["share"] * 100)
+        return "%s, 출처 후보 %s = %s(쿼리의 %d%%)" % (attack_ko, src1["id"], src1["name"], share_pct(src1["share"]))
     if src1:
-        return "%s, 한 출발지에 몰리지 않음 (가장 많은 %s도 %.0f%%)" % (attack_ko, src1["id"], src1["share"] * 100)
+        return "%s, 한 출발지에 몰리지 않음 (가장 많은 %s도 %d%%)" % (attack_ko, src1["id"], share_pct(src1["share"]))
     return attack_ko

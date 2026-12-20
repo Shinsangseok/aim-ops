@@ -131,7 +131,8 @@
 | CoreDNS | 쿠버네티스 안의 안내데스크. `aim.internal`로 끝나는 이름만 BIND에 다시 물어봄 (v5에서는 실험하지 않음) |
 | NAT | 주소를 바꿔 쓰는 기술. VPN 사용자들은 모두 server-vpn 주소 하나로 바뀌어 보임 |
 | 쿼리 · QPS | DNS에 도메인 주소를 묻는 것 한 번 · 초당 쿼리 수 |
-| NXDOMAIN | DNS의 "그런 도메인은 없습니다" 답. **NXDOMAIN 비율**은 쿼리 중 이 답이 나간 비율 (평소 거의 0%) |
+| zone 파일 | DNS의 **직원 명부**. "이 도메인은 이 주소" 목록으로, BIND 서버의 `/var/named/aim.internal.zone`. 운영 파일은 Ansible(`dns.yml`)이 만듦 |
+| NXDOMAIN | DNS의 "그런 도메인은 없습니다" 답. zone 파일에 없는 이름을 물으면 나옴. **NXDOMAIN 비율**은 쿼리 중 이 답이 나간 비율 (평소 거의 0%) |
 | 랜덤 서브도메인 공격 (PRSD, Water Torture) | 매번 **다른, 없는 서브도메인**(`x7k2q.aim.internal`)을 물어 캐시를 무력화하고 DNS 서버를 지치게 하는 공격 |
 | 캐시 | 한 번 물어본 답을 잠깐 기억해 두는 것. 무작위 서브도메인은 매번 새 도메인이라 소용없음 |
 | 빌드 서버 (CI) | 코드를 받아 프로그램과 이미지를 만드는 **공장**. 우리 팀은 server-ci(Jenkins·Gitea·Zot·SonarQube) |
