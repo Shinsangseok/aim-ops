@@ -1,0 +1,54 @@
+"""복구 확인 3가지 (요약본 4-8). 셋 다 10초 유지해야 통과, 60초 안에 못 하면 "운영자 판단 필요".
+
+해결 버튼(승인)을 눌렀다고 성공으로 치지 않는다. 숫자로 확인한다.
+"""
+from __future__ import annotations
+
+from . import config
+
+
+def checks(blocked_ip: str, hits_before: int, hits_now: int, src_counts: dict,
+           stats: dict, base_nx: float, probes: list, cfg=config) -> list:
+    """이번 순간의 3가지 결과."""
+    # ① 막힌 출발지의 질문이 BIND 앞에서 떨어지고 있고, BIND 기록에는 0건
+    rising = hits_now > hits_before
+    zero = src_counts.get(blocked_ip, 0) == 0
+    c1 = {"id": 1, "name": "차단 대상 질문이 BIND 앞에서 막힘", "ok": rising and zero,
+          "note": "막힌 수 +%d, BIND 기록 %d건" % (hits_now - hits_before, src_counts.get(blocked_ip, 0))}
+
+    # ② BIND 숫자가 평소 수준: "없는 이름" 수와 응답 시간
+    nx_limit = max(cfg.NX_RECOVER_FACTOR * (base_nx or 0.0), cfg.NX_RECOVER_FLOOR)
+    oks = [p for p in probes if p["ok"]]
+    avg_ms = sum(p["ms"] for p in oks) / len(oks) if oks else None
+    nx_ok = stats is not None and stats["nx_rate"] <= nx_limit
+    ms_ok = avg_ms is not None and avg_ms <= cfg.LATENCY_RECOVER_MS
+    c2 = {"id": 2, "name": "BIND 숫자가 평소 수준", "ok": nx_ok and ms_ok,
+          "note": "없는 이름 %.0f/초 (기준 %.0f 이하), 응답 %s" % (
+              stats["nx_rate"] if stats else -1, nx_limit,
+              ("%.0fms" % avg_ms) if avg_ms is not None else "없음")}
+
+    # ③ 정상 사용자의 내부 이름 조회 성공률
+    rate = len(oks) / len(probes) if probes else 0.0
+    c3 = {"id": 3, "name": "정상 사용자 내부 이름 조회 성공", "ok": rate >= cfg.PROBE_OK_MIN,
+          "note": "%d/%d 성공" % (len(oks), len(probes))}
+    return [c1, c2, c3]
+
+
+class Verifier:
+    def __init__(self, started: float, cfg=config):
+        self.cfg = cfg
+        self.started = started
+        self.hold_from = None
+
+    def step(self, now: float, results: list) -> str:
+        """'PASS' / 'FAIL' / 'WAIT'"""
+        if all(r["ok"] for r in results):
+            if self.hold_from is None:
+                self.hold_from = now
+            if now - self.hold_from >= self.cfg.VERIFY_HOLD_SEC:
+                return "PASS"
+        else:
+            self.hold_from = None   # 하나라도 깨지면 유지 시간을 처음부터
+        if now - self.started >= self.cfg.VERIFY_TIMEOUT_SEC:
+            return "FAIL"
+        return "WAIT"

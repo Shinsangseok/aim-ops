@@ -1,0 +1,22 @@
+#!/bin/bash
+# server-ci 역할 VM의 '정해진 명령' 처리기. 관제 VM이 SSH로 부르면 이것만 실행된다.
+# 설치: /usr/local/sbin/dnsguard-ci-cmd (root:root, 0755), flood.py는 /opt/dnsguard/flood.py
+# 허용 명령: start | stop | status   (그 밖은 거부하고 기록)
+# start는 systemd가 125초 뒤 강제로 끝냄 (flood.py 자체 120초 제한과 이중)
+set -u
+LOG=/var/log/dnsguard-ci-cmd.log
+CMD="${SSH_ORIGINAL_COMMAND:-${1:-}}"
+echo "$(date '+%F %T') $CMD" >> "$LOG"
+case "$CMD" in
+  start)
+    if systemctl is-active --quiet dnsguard-flood; then echo '{"ok":false,"error":"이미 실행 중"}'; exit 1; fi
+    systemctl reset-failed dnsguard-flood 2>/dev/null
+    systemd-run --unit=dnsguard-flood --property=RuntimeMaxSec=125 --collect \
+      /usr/bin/python3 /opt/dnsguard/flood.py attack >/dev/null && echo '{"ok":true}' ;;
+  stop)
+    systemctl stop dnsguard-flood 2>/dev/null; echo '{"ok":true}' ;;
+  status)
+    if systemctl is-active --quiet dnsguard-flood; then echo '{"running":true}'; else echo '{"running":false}'; fi ;;
+  *)
+    echo "$(date '+%F %T') DENY $CMD" >> "$LOG"; echo '{"ok":false,"error":"허용되지 않은 명령"}'; exit 1 ;;
+esac

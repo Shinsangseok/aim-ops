@@ -1,0 +1,158 @@
+#!/usr/bin/python3
+"""실험 DNS(10.10.10.10)의 '정해진 명령' 처리기. 관제 VM이 SSH로 부르면 이것만 실행된다.
+
+설치: /usr/local/sbin/dnsguard-cmd (root:root, 0755)
+허용 명령 (그 밖은 모두 거부하고 기록):
+  block <IP> <초>     차단 명단에 올림. IP는 실험망(10.10.10.0/24) 안, 보호 주소 아님, 초는 1~900
+  unblock <IP>        명단에서 뺌
+  list                명단과 남은 초 (JSON)
+  hits                차단으로 떨어진 질문 수 누적 (JSON)
+  sources <초>        최근 N초 질문 기록을 출발지별로 셈 + 최상위 출발지 예시 이름 5개 (JSON)
+[미검증: 실험 VM에서 nft 출력 형식과 BIND 질문 기록 형식 확인 필요]
+"""
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+LAB_NET = ipaddress.ip_network("10.10.10.0/24")
+PROTECTED = {"10.10.10.1", "10.10.10.10", "10.10.10.30"}   # 게이트웨이, 실험 DNS 자신, 관제 VM
+MAX_TTL = 900
+QUERY_LOG = "/var/named/data/query.log"
+TAIL_BYTES = 12 * 1024 * 1024
+AUDIT = "/var/log/dnsguard-cmd.log"
+
+CLIENT = re.compile(r"client (?:@0x[0-9a-f]+ )?(\d{1,3}(?:\.\d{1,3}){3})#\d+ \(([^)]{0,255})\)")
+TIME_LOCAL = re.compile(r"^(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2})")          # 20-Dec-2026 10:11:12.345
+TIME_ISO = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")                 # print-time iso8601 인 경우
+
+
+def log(msg):
+    try:
+        with open(AUDIT, "a") as f:
+            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except OSError:
+        pass
+
+
+def fail(msg):
+    log("DENY " + msg)
+    print(json.dumps({"ok": False, "error": msg}))
+    sys.exit(1)
+
+
+def nft(*args):
+    return subprocess.run(["nft"] + list(args), capture_output=True, text=True, timeout=5)
+
+
+def lab_ip(s):
+    try:
+        ip = ipaddress.ip_address(s)
+    except ValueError:
+        fail("주소 형식 아님")
+    if ip.version != 4 or ip not in LAB_NET:
+        fail("실험망 밖 주소")
+    if str(ip) in PROTECTED:
+        fail("보호 주소")
+    return str(ip)
+
+
+def cmd_block(ip, ttl):
+    ip = lab_ip(ip)
+    if not ttl.isdigit() or not 1 <= int(ttl) <= MAX_TTL:
+        fail("기한은 1~%d초" % MAX_TTL)
+    nft("delete", "element", "inet", "dnsguard", "blocklist", "{ %s }" % ip)    # 연장: 지우고 새 기한으로
+    r = nft("add", "element", "inet", "dnsguard", "blocklist", "{ %s timeout %ss }" % (ip, ttl))
+    if r.returncode != 0:
+        fail("nft 실패: " + r.stderr.strip()[:200])
+    log("BLOCK %s %ss" % (ip, ttl))
+    print(json.dumps({"ok": True}))
+
+
+def cmd_unblock(ip):
+    ip = lab_ip(ip)
+    r = nft("delete", "element", "inet", "dnsguard", "blocklist", "{ %s }" % ip)
+    log("UNBLOCK %s rc=%d" % (ip, r.returncode))
+    print(json.dumps({"ok": r.returncode == 0}))
+
+
+def cmd_list():
+    r = nft("-j", "list", "set", "inet", "dnsguard", "blocklist")
+    out = {}
+    for item in json.loads(r.stdout or "{}").get("nftables", []):
+        for e in item.get("set", {}).get("elem", []) or []:
+            if isinstance(e, dict) and "elem" in e:
+                out[str(e["elem"]["val"])] = int(e["elem"].get("expires", 0))
+            else:
+                out[str(e)] = 0
+    print(json.dumps(out))
+
+
+def cmd_hits():
+    r = nft("-j", "list", "chain", "inet", "dnsguard", "input")
+    packets = 0
+    for item in json.loads(r.stdout or "{}").get("nftables", []):
+        for ex in item.get("rule", {}).get("expr", []) or []:
+            if "counter" in ex:
+                packets += int(ex["counter"].get("packets", 0))
+    print(json.dumps({"packets": packets}))
+
+
+def parse_time(line):
+    m = TIME_LOCAL.match(line)
+    if m:
+        return datetime.strptime(m.group(1), "%d-%b-%Y %H:%M:%S").timestamp()
+    m = TIME_ISO.match(line)
+    if m:
+        return datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").timestamp()
+    return None
+
+
+def cmd_sources(window):
+    if not window.isdigit() or not 1 <= int(window) <= 60:
+        fail("구간은 1~60초")
+    since = time.time() - int(window)
+    counts, names = {}, {}
+    try:
+        size = os.path.getsize(QUERY_LOG)
+        with open(QUERY_LOG, "rb") as f:
+            f.seek(max(0, size - TAIL_BYTES))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        lines = []
+    for line in reversed(lines):          # 최근 것부터, 구간을 벗어나면 멈춤
+        t = parse_time(line)
+        if t is None:
+            continue
+        if t < since:
+            break
+        m = CLIENT.search(line)
+        if not m:
+            continue
+        ip, qname = m.group(1), m.group(2)
+        counts[ip] = counts.get(ip, 0) + 1
+        lst = names.setdefault(ip, [])
+        if len(lst) < 5:
+            lst.append(re.sub(r"[^a-z0-9.\-]", "?", qname.lower())[:80])
+    top = max(counts, key=counts.get) if counts else None
+    print(json.dumps({"counts": counts, "names": names.get(top, [])}))
+
+
+def main():
+    words = os.environ.get("SSH_ORIGINAL_COMMAND", " ".join(sys.argv[1:])).split()
+    if not words:
+        fail("명령 없음")
+    cmd, args = words[0], words[1:]
+    table = {"block": (cmd_block, 2), "unblock": (cmd_unblock, 1), "list": (cmd_list, 0),
+             "hits": (cmd_hits, 0), "sources": (cmd_sources, 1)}
+    if cmd not in table or len(args) != table[cmd][1]:
+        fail("허용되지 않은 명령: %r" % " ".join(words)[:100])
+    table[cmd][0](*args)
+
+
+if __name__ == "__main__":
+    main()
