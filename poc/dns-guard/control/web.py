@@ -106,7 +106,7 @@ input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6p
 <div id="steps"></div>
 <div id="tiles">
  <div class="tile" id="t1"><div class="k">쿼리 수 (QPS)</div><div class="v" id="v1">-</div><div class="s" id="s1"></div></div>
- <div class="tile" id="t2"><div class="k">NXDOMAIN 비율</div><div class="v" id="v2">-</div><div class="s" id="s2">"없는 도메인" 응답 · 공격 의심 50% 이상</div></div>
+ <div class="tile" id="t2"><div class="k">NXDOMAIN 비율</div><div class="v" id="v2">-</div><div class="s" id="s2">없는 도메인 응답 · 공격 의심 50% 이상</div></div>
  <div class="tile" id="t3"><div class="k">정상 조회 확인</div><div class="v" id="v3">-</div><div class="s">내부 도메인 6개 직접 조회 · 기준 전부 성공, 100ms 이하</div></div>
 </div>
 <div id="checks"></div>
@@ -172,12 +172,12 @@ async function refresh(){
   $('v1').textContent=L.qps==null?'-':L.qps.toLocaleString()+'/초';$('s1').textContent='베이스라인 '+(L.base_qps??'-')+' · 기준 '+thr;
   $('t1').className='tile'+(L.qps>=thr?' bad':'');   // 빨강: 탐지 기준(베이스라인×3, 최소 200) 이상
   const nx=L.nx_ratio==null?null:Math.round(L.nx_ratio*100);$('v2').textContent=nx==null?'-':nx+'%';$('t2').className='tile'+(nx>=50?' bad':'');   // 빨강: config NX_RATIO_MIN 50%
-  const ex=(E.example_names||[]).slice(0,2);$('s2').textContent=ex.length&&st!='NORMAL'?'탐지 때 쿼리 예: '+ex.join(', '):'"없는 도메인" 응답 · 공격 의심 50% 이상';
+  const ex=(E.example_names||[]).slice(0,2);$('s2').textContent=ex.length&&st!='NORMAL'?'탐지 때 쿼리 예: '+ex.join(', '):'없는 도메인 응답 · 공격 의심 50% 이상';
   const [ok,tot]=(L.probe_ok||'0/0').split('/').map(Number),ms=L.probe_ms;
   $('v3').innerHTML=(L.probe_ok||'-')+' <span style="font-size:22px">· '+(ms??'-')+'ms</span>';
   $('t3').className='tile'+(ok<tot||ms>100?' bad':ms>20?' warn':'');   // 빨강: 하나라도 실패 또는 100ms 초과(복구 기준) · 주황: 20ms 초과(느려지기 시작, [제안값])
   $('checks').innerHTML=(st=='NORMAL'?[]:(s.checks||[])).map(c=>'<div class="c '+(c.ok?'g':'r')+'">'+(c.ok?'✔ ':'✖ ')+'①②③'[c.id-1]+' '+esc(c.name)+'</div>').join('');
-  $('buttons').innerHTML=btn.map(b=>'<button class="'+BTN[b][1]+'" onclick="act(\''+b+'\')">'+BTN[b][0]+'</button>').join('')||'<span class=mute>지금 누를 버튼 없음</span>';
+  $('buttons').innerHTML=btn.map(b=>'<button class="'+BTN[b][1]+'" onclick="act(\''+b+'\')">'+BTN[b][0]+'</button>').join('');
   $('log').innerHTML=s.events.filter(e=>e.kind!='상태').slice(-6).reverse().map(e=>'<div>'+Math.round(e.t)+'초 · <b>'+esc(e.kind)+'</b>'+(e.actor!='system'?' ('+esc(e.actor)+')':'')+'</div>').join('')||'<div>없음</div>';
 }
 refresh();setInterval(refresh,1000);
