@@ -157,20 +157,22 @@
 - [x] 회원 탈퇴 (Keycloak 기본 기능, 문구 "계정 정보 삭제") `docs/keycloak-ops.md`
 - [x] Keycloak 이벤트 실제 IP (`KC_PROXY_TRUSTED_ADDRESSES`) `docs/keycloak-ops.md`
 - [x] 가입 알림 메일 (Gmail `aim.cnc.noreply`, 1분 주기) `docs/signup-mail.md`
+- [x] 메일 템플릿 3종 + 승인·거절 시 가입자 메일 (12-20)
+- [x] 작업 기록: IoT 장치 요청 제외, 토큰 없는 "기타" 목록에서 숨김, 결과 배지 제거 (12-20)
 - [x] 보관 기간 기준 `docs/data-retention.md`
-- 하루 요약: `docs/worklog-1219.md`
+- 하루 요약: `docs/worklog-1219.md`, `docs/worklog-1220.md`
 
-## 12-19 이후 남은 일
+## 남은 일 (12-20 기준)
 | 우선 | 할 일 | 비고 |
 |---|---|---|
-| 12-20 | 메일 템플릿 3종 + 승인·거절 시 가입자 메일 | `docs/signup-mail.md` 5번 |
-| 정리 | 테스트 계정 정리 (`testadmin1`, 메일 테스트 계정) | Keycloak 콘솔(VPN) |
+| 정리 | 테스트 계정 정리 (`testadmin1`, 메일 테스트 계정 `+test` 등) | Keycloak 콘솔(VPN) |
 | 정리 | 다른 Google 계정에 잘못 만든 앱 비밀번호 삭제 | |
 | 정리 | `keycloak-config` ConfigMap의 `KC_PROXY_TRUSTED_ADDRESSES` 값 맞추기 | 지금은 Deployment env가 덮어씀 |
 | 보안 | server-lb `X-Forwarded-For` 위조 가능 여부 확인 → `$remote_addr`로 덮어쓰기 검토 | Keycloak·백엔드 기록 IP 모두 영향 |
 | 보안 | NetworkPolicy: Keycloak 8443은 Envoy만 | k8s 담당 협의 |
 | 보안 | MySQL `root`@`%` → localhost (먼저 백업 전용 계정 + CronJob 변경) | |
 | 보안 | 서버 저장소 Deploy key (위 "남은 작업") | |
+| 확인 | IoT 장치(출발지 133.186.246.68) 담당 팀원 확인 | 토큰 없이 5분마다 보냄. 숨긴 기록은 DB에 남아 있음 |
 | 나중 | OpenBao 비밀 관리, 관리자 화면 로그인 기록 탭, Grafana Keycloak SSO | |
 
 ## 저장소 이름 변경 (12-19)

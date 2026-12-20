@@ -77,10 +77,13 @@ ACTIONS = [
     ("POST", r"^/api/measurements/(?P<id>\d+)/replay-predict$", "measurement.replay"),
     ...
 ]
-SKIP = ... /api/admin/, 프로그램용 API, /api/sensors/cutting-segment(구간 지정) ...
+SKIP = ... /api/admin/, 프로그램용 API, /api/sensors/cutting-segment(구간 지정),
+       /api/measurements/iot-batches(IoT 장치, 12-20) ...
 ```
 
 - GET(조회)은 기록 안 함. 관리자 API(`/api/admin/`)는 승인·거절 코드에서 따로 기록.
+- (12-20) 로그인 토큰이 없는 "기타"(`api.other`) 쓰기는 기록 안 함. 이름 있는 작업(업로드·재시도 등)은 익명이어도 남김.
+- (12-20) 예전에 쌓인 토큰 없는 "기타"는 DB엔 두고 작업 기록 **목록에서만 숨김** (`audit_log.py list_logs()`). 결과 칸은 배지 없이 글자로 표시.
 
 ## 5. 추론 번호·파일 정보 — `backend/app/api/routers/auto_prediction.py`
 
