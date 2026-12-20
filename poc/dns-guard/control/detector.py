@@ -1,4 +1,10 @@
-"""탐지: 2초마다 숫자를 받아 10초 평균을 내고, 기준을 2번 연속 넘으면 이상으로 본다 (요약본 4-6)."""
+"""탐지: 2초마다 숫자를 받아 10초 평균을 내고, 기준을 2번 연속 넘으면 이상으로 본다 (요약본 4-6).
+
+베이스라인(평소 값)은 AI 학습이 아니라 숫자 계산이다. 새 값을 읽을 때마다 평소 값을
+새 값 쪽으로 조금만 옮긴다: 켠 뒤 20초는 30%씩(빨리 자리 잡게), 그 뒤로는 5%씩(천천히).
+예: 평소 20, 새 값 30 → 20 + (30-20) x 5% = 20.5. 이상할 때는 옮기지 않는다.
+(이런 계산을 보통 '이동 평균'이라 부른다.)
+"""
 from __future__ import annotations
 
 from collections import deque
@@ -7,7 +13,7 @@ from . import config
 
 
 class Detector:
-    """베이스라인(평소 값)을 배우고, 지금 숫자가 기준을 넘는지 본다."""
+    """베이스라인(평소 평균)을 재고, 지금 숫자가 기준을 넘는지 본다."""
 
     def __init__(self, cfg=config):
         self.cfg = cfg
@@ -38,7 +44,7 @@ class Detector:
                 "nx_ratio": (dn / dq) if dq > 0 else 0.0}
 
     def learning(self, t: float) -> bool:
-        """켠 뒤 20초 동안은 베이스라인만 배우고 탐지하지 않는다."""
+        """켠 뒤 20초 동안은 베이스라인만 재고 탐지하지 않는다."""
         return self.start_t is None or t - self.start_t < self.cfg.BASELINE_LEARN_SEC
 
     def threshold_qps(self) -> float:
@@ -53,7 +59,7 @@ class Detector:
             return {"anomalous": False, "detected": False, "reasons": []}
         if self.learning(stats["t"]):
             self._learn(stats, alpha=None)
-            return {"anomalous": False, "detected": False, "reasons": ["베이스라인 학습 중"]}
+            return {"anomalous": False, "detected": False, "reasons": ["베이스라인 측정 중"]}
         reasons = []
         hi_qps = stats["qps"] >= self.threshold_qps()
         hi_nx = stats["nx_ratio"] >= self.cfg.NX_RATIO_MIN
@@ -63,16 +69,16 @@ class Detector:
             reasons.append("NXDOMAIN 비율 %.0f%% ≥ %.0f%%" % (stats["nx_ratio"] * 100, self.cfg.NX_RATIO_MIN * 100))
         anomalous = hi_qps and hi_nx
         self.streak = self.streak + 1 if anomalous else 0
-        if not anomalous and not hi_qps and not hi_nx and learn:   # 폭주가 막 시작될 때(평균이 아직 기준 아래)도 배우지 않음
+        if not anomalous and not hi_qps and not hi_nx and learn:   # 폭주가 막 시작될 때(평균이 아직 기준 아래)도 평균에 넣지 않음
             self._learn(stats, alpha=0.05)
         return {"anomalous": anomalous, "detected": self.streak >= self.cfg.CONSECUTIVE, "reasons": reasons}
 
     def _learn(self, stats, alpha) -> None:
-        """이동 평균으로 베이스라인을 고친다. 이상할 때는 배우지 않는다 (공격을 "평소"로 배우지 않게)."""
+        """평소 값을 새 값 쪽으로 a만큼 옮긴다. 이상할 때는 부르지 않는다 (공격 숫자가 "평소"에 섞이지 않게)."""
         if self.base_qps is None:
             self.base_qps, self.base_nx = stats["qps"], stats["nx_rate"]
             return
-        a = 0.3 if alpha is None else alpha   # 배우는 동안은 빨리, 그 뒤로는 천천히
+        a = 0.3 if alpha is None else alpha   # 새 값의 비중: 처음 20초는 30%(빨리 자리 잡게), 그 뒤로는 5%(천천히)
         self.base_qps = (1 - a) * self.base_qps + a * stats["qps"]
         self.base_nx = (1 - a) * self.base_nx + a * stats["nx_rate"]
 

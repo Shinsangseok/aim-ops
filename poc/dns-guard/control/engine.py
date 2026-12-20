@@ -1,7 +1,7 @@
 """관제 흐름: 탐지 → 분석 → 안전 검사 → 사람 승인 → 차단 → 복구 확인 → 재확인·해제, 모두 감사 로그.
 
 상태
-  NORMAL            평소. 숫자를 보며 베이스라인(평소 값)을 배운다
+  NORMAL            평소. 숫자를 보며 베이스라인(평소 평균)을 고쳐 간다
   PENDING_APPROVAL  대응안이 안전 검사를 통과해 사람 승인 대기
   VERIFYING         차단 후 복구 확인 중 (60초 한도)
   RECOVERED         복구 확인 통과. 차단은 기한까지 유지
@@ -243,7 +243,7 @@ class Engine:
             if not self.injector:
                 return {"ok": False, "error": "장애 주입기 없음"}
             if self.state != "NORMAL" or self.det.learning(self.clock.now()):
-                return {"ok": False, "error": "평소 상태에서만 (베이스라인 학습 중이면 잠시 뒤)"}
+                return {"ok": False, "error": "평소 상태에서만 (베이스라인 측정 중이면 잠시 뒤)"}
             res = self.injector.start()
             self.ev("INJECT", {"scenario": "server-ci 역할 랜덤 서브도메인 공격", "max_sec": 120,
                                "target": config.LAB_DNS}, actor=operator)
