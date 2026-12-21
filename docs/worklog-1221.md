@@ -88,4 +88,13 @@
 - 공격 질문은 실제 server-ci가 아니라 lab-ci(10.10.10.20)에서. 속도 제한 처리기는 실험망 주소만 받음
 - 준비한 것: `ansible/monitor.yml`, `monitor-remove.yml`, `named.conf.j2`에 질문 기록(값을 준 서버만), 관제의 장소 파일
 - 시험 컨테이너에서: 설치 → 미리 보기 → 적용 → 다시 실행(바뀐 것 없음) → 되돌리기 통과, 자동 시험 64개 통과
-- **서버 적용은 아직.** 순서와 되돌리기는 [dns-security/plan-ha.md](dns-security/plan-ha.md) 7-4
+
+## 밤: 관제를 운영 DNS에 적용·검증 (12-21) [추가]
+- 보안 그룹 5줄 추가(콘솔): `sg-dns`에 8053·22 ← 관제, UDP 53 ← attack-sim / `sg-lab`에 송신 UDP 53 → 주 DNS, 수신 22 ← 관제. [security-groups.md](security-groups.md)
+- 공격 역할 서버 이름을 lab-ci → **attack-sim**으로 바꿈(콘솔 표시 이름만, 주소 10.10.10.20 그대로라 구성에 영향 없음). 지울 때 헷갈리지 않게
+- `dns.yml` 적용: 주 DNS에 통계(8053, 관제만)·질문 기록 추가, 예비 DNS 통계 허용 주소를 관제로. 두 서버 `failed=0`, 목록 번호 같음
+- **질문 기록 버그 발견·수정:** `querylog yes;`는 named를 다시 읽기(reload)만 해서는 안 켜짐(시작할 때만 봄). `dns.yml`이 `rndc`로 켜짐/꺼짐을 설정과 맞추게 함(다를 때만). 시험 BIND에서 켜기·끄기 모두 확인
+- `monitor.yml` 적용: 관제 `failed=0`, 주 DNS에 처리기·목록 틀·관제 열쇠 한 줄 `changed=6 failed=0`
+- **검증(실제 서버):** 관제에서 두 DNS 통계 JSON 읽힘 / 관제 → 주 DNS 정해진 명령 `list` → `{}` / `limit 10.10.2.12`(운영 주소) → "실험망 밖 주소" 거부
+- 남은 것: attack-sim 준비(공격 대상·세기, 관제 열쇠), 관제 실행과 지도 화면, 낮은 부하 공격·전환 시험
+- 순서와 되돌리기는 [dns-security/plan-ha.md](dns-security/plan-ha.md) 7-4

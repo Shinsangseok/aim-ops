@@ -103,6 +103,18 @@
     - name: 바뀐 설정을 먼저 읽게 함 (번호 비교 전)
       ansible.builtin.meta: flush_handlers
 
+    # 질문 기록(querylog)은 설정을 다시 읽는 것(reload)만으로는 켜지지도 꺼지지도 않는다 (BIND는 처음 켤 때만 그 값을 봄).
+    # 그래서 지금 상태를 읽어, dns_querylog 값과 다를 때만 맞춘다. DNS를 멈추지 않는다.
+    # 12-21 운영 주 DNS에서 "reload 뒤 기록 파일이 비어 있음"을 보고 추가. 시험 BIND에서 켜기·끄기 모두 확인.
+    - name: 질문 기록 켜짐/꺼짐을 설정과 맞춤 (다를 때만)
+      ansible.builtin.shell: |
+        now=$(rndc status | awk '/query logging is/ {print $NF}')
+        [ "$now" = "{{ 'ON' if dns_querylog | default(false) | bool else 'OFF' }}" ] && exit 0
+        rndc querylog {{ 'on' if dns_querylog | default(false) | bool else 'off' }} && echo CHANGED
+      register: dns_querylog_sync
+      changed_when: "'CHANGED' in dns_querylog_sync.stdout"
+      when: named_manage_service | bool
+
     - name: 각 DNS 서버의 이름 목록 번호 읽기
       ansible.builtin.shell: |
         for i in {{ '1' if ansible_check_mode else '1 2 3' }}; do
