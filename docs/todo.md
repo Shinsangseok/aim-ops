@@ -159,13 +159,22 @@
 ## server-lb 이중화 (2026-12-21, Nginx + Keepalived)
 - 팀원 구성: A 10.10.1.52, B 10.10.1.105(kr-pub-b), 공유 VIP 10.10.1.200, FIP 125.6.37.143 → VIP. `docs/lb-ha.md`
 - [x] (팀원) B에 A 설정 복제, VIP 전환 테스트(VRRP 약 1초, HTTPS 복구 약 4초, Timeout 1건)
-- [ ] B `authorized_keys`에 aim-ansible(`from="10.10.2.16"`), `[lb]`에 `server-lb-b` 추가, ping
-- [ ] `lb.yml --check --diff` 두 대 `changed=0` (B 차이 있으면 B만 먼저 적용)
-- [ ] split DNS `aimw.duckdns.org` → 10.10.1.200 (`dns.yml`), VPN `/admin` 200, 공개 `/admin` 404
+- [x] B `authorized_keys`에 aim-ansible(`from="10.10.2.16"`), `[lb]`에 `server-lb-b` 추가(06813af), ping 두 대 pong
+- [x] `lb.yml --check --diff` 두 대 `changed=0` (B guard가 A와 같음)
+- [x] split DNS `aimw.duckdns.org` → 10.10.1.200 (`dns.yml`, 8ee64c0), nslookup 10.10.1.200, VPN `/admin` 열림, 공개 `/admin` 404
+- [ ] B가 Active일 때 VPN `/admin` 200, 밖 404
 - [x] (팀원) `vrrp_script`로 Nginx 장애 감지 (12-21 확인)
 - [ ] (팀원) DNS 변경 후 Nginx·인스턴스 장애 테스트
 - [ ] XFF·백엔드·Keycloak 기록 IP를 B Active 상태에서 확인
 - [ ] (나중) Keepalived 설정·TLS 인증서도 Ansible로
+
+## 내부 DNS 이중화 (2026-12-21 보류) [추가]
+- 결정: 지금은 안 함. 내부 DNS는 VPN 사용자의 내부 도구 이름만 담당(서비스 사용자는 duckdns), `dns.yml` 한 번이면 몇 분 안에 복구 → 공개 입구(server-lb) 먼저. 근거·후속 질문 답 `docs/lb-ha.md` 7번, `docs/network-faq.md`
+- 내부 쪽 가용성의 한계는 server-vpn(10.10.1.77) 한 대 → 다음 단계는 VPN 이중화
+- [ ] (나중, 약 1시간) server-vpn에 두 번째 BIND, `dns.yml`로 server-dns·server-vpn 두 곳 배포 (새 VM 없음)
+- [ ] 클라이언트 설정 `DNS = 10.10.2.16, 10.10.1.77`로 다시 나눠 주기 (서버 WireGuard 설정은 그대로, 기존 설정도 동작하니 천천히)
+- [ ] 두 대가 되면 zone serial이 늘 커지도록 `dns.yml` 수정 (12-21에 serial이 작아진 적 있음)
+- [ ] (그다음) VPN 이중화 검토
 
 ## 관리자 기능 (2026-12-18 ~ 12-19)
 - [x] 관리자 작업 기록(승인·거절) + 사용자 활동 기록(업로드·추론 등), 1년 후 자동 삭제. 흐름 `docs/activity-log-flow.md`

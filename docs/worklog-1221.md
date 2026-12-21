@@ -57,5 +57,16 @@
 - 팀원이 server-lb를 Nginx + Keepalived Active-Standby로 이중화(B 10.10.1.105, VIP 10.10.1.200, FIP → VIP). 관리형 LB 아님
 - Keepalived는 출발지 IP를 안 바꿔서 로그 IP 구분·관리자 차단(10.10.1.77만) 그대로
 - 우리 몫: B를 Ansible `[lb]`에 넣어 `lb.yml`로 A·B 설정을 같게 유지, 내부 split DNS를 VIP로(A가 죽어도 VPN 관리자 접속 유지)
+- 완료: B 키 등록(`from="10.10.2.16"`), inventory 06813af, ping 두 대 pong, `lb.yml --check` 두 대 `changed=0`(B 설정이 A와 같음)
+- 완료: `dns.yml` 8ee64c0 → `aimw.duckdns.org` = 10.10.1.200, VPN `/admin` 열림, 밖 404. serial이 작아졌지만 secondary 없어 무관
+- 팀원: `vrrp_script`로 Nginx 장애 감지 확인
+- 남은 것: XFF·백엔드·Keycloak 최종 IP, B Active일 때 `/admin`
 - 자세히 [lb-ha.md](lb-ha.md)
+
+## 결정: 내부 DNS 이중화는 보류 (12-21) [추가]
+- 내부 DNS는 VPN 사용자의 내부 도구 이름만 담당, 서비스 사용자는 공개 DNS(duckdns) → 멈춰도 서비스 영향 없음
+- 설정은 Ansible 코드(`dns.yml`) → 플레이북 한 번, 몇 분 안에 복구
+- 영향 범위와 복구 시간을 비교해 공개 입구(server-lb)를 먼저 이중화
+- 내부 쪽 한계는 server-vpn 한 대 → 다음 단계는 VPN 이중화. 나중에 server-vpn에 두 번째 BIND(약 1시간)
+- 자세히 [lb-ha.md](lb-ha.md) 7번
 

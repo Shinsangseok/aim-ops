@@ -25,7 +25,7 @@ NAT(Network Address Translation)는 패킷의 주소를 바꿔 쓰는 기술이�
 
 ## 주소를 어떻게 같게 유지하나? (split DNS)
 - VPN 안 켬: 인터넷 DNS → 125.6.37.143 → server-lb, 출발지 공인 IP → /admin 차단
-- VPN 켬: 내부 DNS가 aimw.duckdns.org → 10.10.1.52 → 사설망으로 server-lb, 출발지 10.10.1.77 → 허용
+- VPN 켬: 내부 DNS가 aimw.duckdns.org → 10.10.1.200(server-lb VIP) → 사설망으로 server-lb, 출발지 10.10.1.77 → 허용 [변경 12-21: 10.10.1.52 → VIP, `docs/lb-ha.md`]
 - 역할: 길 나누기 server-dns / 막고 열기 server-lb Nginx / 관리자 구분 Keycloak
 
 ## VPN 밖에서 /admin은 왜 403이 아니라 404인가?
@@ -60,6 +60,17 @@ NAT(Network Address Translation)는 패킷의 주소를 바꿔 쓰는 기술이�
 - 권한 검사는 화면이 아니라 Grafana 서버가 한다. 화면이든 API든 저장·삭제는 403(거부).
 - 할 수 있는 건 시간 범위·변수 바꿔 보기뿐이고, 저장되지 않는다(내 화면에만 적용).
 - 자유 조회(Explore)도 Viewer는 기본으로 막혀 있다.
+
+## 내부 DNS(server-dns)는 왜 한 대인가? 이중화 안 하나? [추가 12-21]
+- 내부 DNS는 VPN 사용자의 내부 도구 이름(gitea, jenkins 등)만 담당해요. 서비스 사용자는 공개 DNS(duckdns)를 쓰기 때문에 DNS가 멈춰도 서비스에는 영향이 없어요.
+- 설정은 전부 Ansible 코드(`dns.yml`)로 있어서, 서버가 죽어도 플레이북 한 번이면 몇 분 안에 다시 만들 수 있어요.
+- 영향 범위와 복구 시간을 비교해 보고, 공개 입구(server-lb)를 먼저 이중화했어요. (`docs/lb-ha.md` 7번)
+
+## 그럼 고가용성이 아니지 않나? [추가 12-21]
+- VPN 사용자는 모두 server-vpn(10.10.1.77) 한 대를 거쳐요. 그래서 내부 쪽 가용성의 한계는 DNS가 아니라 VPN이에요.
+- DNS VM을 따로 늘려도 server-vpn이 멈추면 똑같이 못 들어가니, 가용성은 오르지 않아요.
+- 그래서 다음 단계는 VPN 이중화예요. DNS는 새 VM 없이 server-vpn에 두 번째 BIND를 두는 방식으로 나중에 함께 할 수 있어요(약 1시간, 클라이언트 `DNS = 10.10.2.16, 10.10.1.77`).
+- 비유: 출입문(VPN)이 하나인데 안내 데스크(DNS)만 두 개로 늘려도, 출입문이 닫히면 아무도 못 들어와요.
 
 ## 개념 한 줄
 - DNS는 주소 안내, Nginx는 실제 배달(리버스 프록시).
