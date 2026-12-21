@@ -222,3 +222,51 @@ Nginx ─③ 포트·Host 바꿔서─▶ 워커 노드 :32621 (NodePort, 4대 �
 - **inventory** = 어디에 (서버 목록, `ansible/inventory-all.ini`)
 - **playbook** = 무엇을 (`proxy.yml` = server-ci Nginx, `dns.yml` = BIND, `lb.yml` = server-lb)
 - server-dns(제어 노드)에서 `ansible-playbook -i <어디에> <무엇을>`
+
+## Jenkins에서 MLflow 부르기 (12-21 오후)
+
+### 상황
+- Jenkins 작업 `aim-model-deploy` (aim-deploy 브랜치 `feat/model-deploy-automation`, `Jenkinsfile.model-deploy`)의 `MLFLOW_URL` 기본값 = `http://mlflow.aim.internal`
+- 이 작업은 agent label `buildah`에서 돈다. **buildah-agent는 server-ci 호스트에서 바로 도는 프로세스**(`java agent.jar`, `/home/jenkins-agent`, `jenkins` 사용자, 컨테이너 아님)
+- 처음엔 k8s 내부 주소(`*.svc.cluster.local`)를 썼다가 `curl: (6)`(이름 못 찾음)으로 실패. server-ci는 k8s 밖이라 CoreDNS를 모른다
+- `jenkins-ci` 컨테이너도 `aim.internal` 이름을 모른다(000) → 실행은 buildah-agent(호스트)에서 하므로 호스트만 고치면 된다
+
+### 누가 어떤 주소를 쓰나
+| 누가 | 주소 | 이유 |
+|---|---|---|
+| 사람(VPN PC), server-ci 호스트(Jenkins buildah-agent) | `http://mlflow.aim.internal` | k8s 밖 → server-ci Nginx → NodePort |
+| k8s Pod (서빙, 등록 Job 등) | `http://mlflow.cnc-wearpoint.svc.cluster.local:5000` | 클러스터 안 주소(200 확인). Nginx를 안 거쳐 빠르고 단순 |
+
+한 줄로: **사람·클러스터 밖은 `mlflow.aim.internal`, Pod는 클러스터 내부 주소.**
+
+### 해결: server-ci `/etc/hosts`에 한 줄
+server-ci 자신은 내부 DNS(server-dns)가 아니라 NHN 기본 DNS를 쓰기 때문에 `mlflow.aim.internal`을 모른다. 이름 하나만 필요해서 hosts 파일로 처리했다.
+```bash
+# [server-ci 10.10.2.12]
+echo '10.10.2.12 mlflow.aim.internal' | sudo tee -a /etc/hosts
+curl -s -o /dev/null -w '%{http_code}\n' http://mlflow.aim.internal/health   # 200 (확인 완료)
+```
+
+### 재부팅 대비: cloud-init 템플릿에도 같은 줄
+- **cloud-init** = 클라우드 VM이 켜질 때 호스트 이름·네트워크·hosts 파일 같은 기본 설정을 자동으로 만들어 주는 프로그램
+- server-ci는 `manage_etc_hosts: true`라 **재부팅할 때마다 `/etc/hosts`를 템플릿으로 다시 만든다** → 직접 넣은 줄이 사라진다
+- 그래서 템플릿 `/etc/cloud/templates/hosts.redhat.tmpl` 끝에도 같은 줄 추가 (백업 `hosts.redhat.tmpl.bak-20261221`)
+```bash
+# [server-ci]
+sudo cp -a /etc/cloud/templates/hosts.redhat.tmpl /etc/cloud/templates/hosts.redhat.tmpl.bak-20261221
+echo '10.10.2.12 mlflow.aim.internal' | sudo tee -a /etc/cloud/templates/hosts.redhat.tmpl
+```
+
+### 되돌리기
+```bash
+# [server-ci] 두 파일에서 그 줄 삭제
+sudo sed -i '/ mlflow\.aim\.internal$/d' /etc/hosts /etc/cloud/templates/hosts.redhat.tmpl
+```
+
+### 남은 것
+- 수동 설정이라 **Ansible로 옮기기**: `proxy.yml`에 `lineinfile` 두 개(`/etc/hosts`, cloud-init 템플릿)
+- 마지막 `aim-model-deploy` 빌드 성공 여부는 **아직 확인 전**
+
+### Jenkins 주의 (이번에 겪은 것)
+- **Replay는 이전 빌드의 파라미터를 그대로 쓴다.** Jenkinsfile 기본값을 고쳐도 Replay에는 반영되지 않는다
+- **파라미터 기본값은 Jenkinsfile을 한 번 실행한 뒤에야 갱신된다.** 그래서 #5·#6은 예전 `MLFLOW_URL`로 실패했다 → 기본값을 바꾼 뒤 첫 실행은 "Build with Parameters"에서 값을 눈으로 확인하고 돌린다

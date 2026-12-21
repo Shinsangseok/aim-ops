@@ -1,0 +1,67 @@
+# server-lb 이중화 (Nginx + Keepalived, Active-Standby)
+
+> 12-21 팀원이 구성. 우리 몫: Ansible 통합 관리(B를 `[lb]`에 추가), 내부 split DNS를 VIP로 변경, 문서.
+
+## 1. 구성
+
+| 이름 | 사설 IP | 위치 | 역할 |
+|---|---|---|---|
+| server-lb (A) | 10.10.1.52 | 기존 영역 | Nginx + Keepalived |
+| server-lb-b (B) | 10.10.1.105 | kr-pub-b | Nginx + Keepalived |
+| 공유 VIP | 10.10.1.200 | A·B 중 Active가 가짐 | 실제 요청이 들어오는 주소 |
+| Floating IP | 125.6.37.143 | VIP에 연결 | 인터넷 → VIP |
+
+- NHN 관리형 로드밸런서가 아니라 **Nginx 두 대 + Keepalived(VRRP)**. 평소엔 한 대(Active)만 VIP를 갖고, 죽으면 다른 한 대가 약 1초 안에 VIP를 가져감.
+- 비유: 가게 대표 전화번호(VIP)는 하나, 받는 직원(A·B)은 둘. 근무자가 쓰러지면 대기자가 그 번호를 넘겨받음.
+- A·B 관리용 IP(10.10.1.52, 10.10.1.105)는 그대로. SSH·Ansible은 관리용 IP로, 서비스 요청은 VIP로.
+- B의 Nginx 설정은 A에서 손으로 복제: `aim-admin-guard.conf`, HTTPS 프록시 설정, `proxy-headers.conf`, TLS 인증서.
+
+## 2. 흐름
+
+```
+외부 사용자  → 125.6.37.143(FIP) → VIP 10.10.1.200 → Active Nginx → Envoy(30336) → 서비스
+VPN 사용자   → (내부 DNS) aimw.duckdns.org = VIP 10.10.1.200 → Active Nginx → ...
+```
+
+- Keepalived는 VIP만 옮기고 **출발지 IP를 바꾸지 않음** → Nginx 로그에 외부 사용자, VPN(10.10.1.77), IoT NAT 출발지가 각각 따로 찍힘(팀원 확인).
+- 그래서 관리자 차단(`aim-admin-guard.conf`의 `geo`: 10.10.1.77만 허용)도 A·B 어느 쪽이든 그대로 동작.
+
+## 3. 전환 테스트 결과 (12-21, 팀원)
+
+| 테스트 | 결과 |
+|---|---|
+| B Keepalived 종료 → VIP가 A로 이동 | 성공 |
+| VRRP 상태 전환 | 약 1초 |
+| 외부 HTTPS 정상 응답 재확인 | 약 4초 |
+| 테스트 중 실패 | Timeout 1건 |
+
+- Timeout 1건은 정상 범위: VIP가 넘어가는 순간 이미 열려 있던 연결은 끊김(세션 공유 없음). 브라우저 새로고침이면 복구.
+
+## 4. Ansible 통합 관리 (12-21 추가)
+
+왜: B는 손 복제라 나중에 A만 고치면 둘이 달라짐 → 전환되는 순간 관리자 차단이 다르게 동작할 수 있음. `lb.yml --check`가 두 대 모두 `changed=0`이면 "둘이 같다"가 확인됨.
+
+- `ansible/inventory-all.ini` `[lb]`에 `server-lb-b ansible_host=10.10.1.105` 추가
+- B `authorized_keys`에 aim-ansible 공개키 `from="10.10.2.16"` 제한으로 등록 (방식은 [ansible-keys.md](ansible-keys.md))
+- B 보안 그룹에도 `TCP 22 ← 10.10.2.16/32` (B가 sg-lb를 쓰면 이미 있음)
+- `lb.yml`은 그대로. duckdns 블록 파일을 정확히 1개 찾는 검사(assert)는 B에서도 통과해야 함
+- 적용 순서: B(대기 쪽)에 먼저 `--limit server-lb-b`, 확인 후 전체
+- Keepalived 설정 자체는 아직 Ansible 밖(팀원 관리)
+
+## 5. 내부 split DNS → VIP (12-21 변경)
+
+- `ansible/group_vars/dns.yml`: `aimw.duckdns.org` 10.10.1.52 → **10.10.1.200**
+- 이유: 10.10.1.52(A 관리용 IP)를 가리키면 A가 죽었을 때 VPN 사용자만 관리자 페이지에 못 들어감. VIP를 가리키면 외부와 똑같이 자동 전환.
+- 확인: VPN PC에서 `nslookup aimw.duckdns.org 10.10.2.16` = 10.10.1.200, `/admin` 200 / VPN 밖 `/admin` 404
+- 되돌리기: 같은 줄을 10.10.1.52로 바꾸고 `dns.yml` 다시 실행
+
+## 6. 남은 확인
+
+| 항목 | 담당 | 내용 |
+|---|---|---|
+| Nginx 장애 감지 | 팀원 (12-21 확인 완료) | Keepalived `vrrp_script`(예: `pidof nginx` 또는 `curl`)로 "서버는 살아 있는데 Nginx만 죽은 경우"에도 VIP가 넘어감 |
+| Nginx·인스턴스 장애 테스트 | 팀원 | DNS 변경 후 Nginx 정지, 인스턴스 정지 각각 |
+| X-Forwarded-For | 우리 | B의 `proxy-headers.conf`가 A와 같은지(`lb.yml` 밖 파일) + 위조 가능 여부(todo 보안 항목) |
+| 백엔드·Keycloak 최종 IP | 우리 | B가 Active일 때 작업 기록 출발지, Keycloak 이벤트 IP가 실제 IP로 찍히는지 |
+| Keepalived 설정 관리 | 나중 | `keepalived.conf`도 Ansible로 (비밀 값 `auth_pass`는 저장소에 안 올림) |
+| TLS 인증서 갱신 | 나중 | 인증서 갱신 시 A·B 둘 다 바뀌는지 (한쪽만 갱신되면 전환 후 만료) |

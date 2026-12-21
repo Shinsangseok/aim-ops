@@ -47,6 +47,9 @@
 - [ ] Argo CD 정식 입구 결정 (Grafana와 함께, k8s 담당자)
 - [x] MLflow 내부 주소 (12-21): NodePort 32621, sg-k8s-worker 규칙, Nginx(Host `mlflow:5000`), DNS → `http://mlflow.aim.internal` (VPN 전용). `docs/mlflow-internal.md`
 - [ ] (나중) MLflow 로그인: 기본 인증 또는 Keycloak 앞단
+- [x] server-ci `/etc/hosts` + cloud-init 템플릿에 `mlflow.aim.internal` (12-21, Jenkins buildah-agent용, 수동)
+- [ ] 위 hosts 설정을 Ansible로 옮기기 (`proxy.yml`에 `lineinfile` 2개: `/etc/hosts`, `/etc/cloud/templates/hosts.redhat.tmpl`)
+- [ ] Jenkins `aim-model-deploy` 마지막 빌드 성공 확인 (12-21 확인 전)
 - [ ] (보류) Zot 레지스트리 주소를 이름으로 (`docs/internal-proxy.md` 다음 단계 참고)
 
 ## 관리자 페이지 VPN 전용 (2026-12-17, split DNS)
@@ -153,6 +156,17 @@
 - [x] server-ci `grafana.aim.internal` 301, `/api/` 직접 (`proxy.yml`)
 - [x] DB 조회 전용 접속(DBeaver, 터널) `docs/db-readonly.md`
 
+## server-lb 이중화 (2026-12-21, Nginx + Keepalived)
+- 팀원 구성: A 10.10.1.52, B 10.10.1.105(kr-pub-b), 공유 VIP 10.10.1.200, FIP 125.6.37.143 → VIP. `docs/lb-ha.md`
+- [x] (팀원) B에 A 설정 복제, VIP 전환 테스트(VRRP 약 1초, HTTPS 복구 약 4초, Timeout 1건)
+- [ ] B `authorized_keys`에 aim-ansible(`from="10.10.2.16"`), `[lb]`에 `server-lb-b` 추가, ping
+- [ ] `lb.yml --check --diff` 두 대 `changed=0` (B 차이 있으면 B만 먼저 적용)
+- [ ] split DNS `aimw.duckdns.org` → 10.10.1.200 (`dns.yml`), VPN `/admin` 200, 공개 `/admin` 404
+- [x] (팀원) `vrrp_script`로 Nginx 장애 감지 (12-21 확인)
+- [ ] (팀원) DNS 변경 후 Nginx·인스턴스 장애 테스트
+- [ ] XFF·백엔드·Keycloak 기록 IP를 B Active 상태에서 확인
+- [ ] (나중) Keepalived 설정·TLS 인증서도 Ansible로
+
 ## 관리자 기능 (2026-12-18 ~ 12-19)
 - [x] 관리자 작업 기록(승인·거절) + 사용자 활동 기록(업로드·추론 등), 1년 후 자동 삭제. 흐름 `docs/activity-log-flow.md`
 - [x] 처리자·대상 아이디 표시, 출발지 `IP (VPN)`, 업로드·추론 상세 팝업, 구간 지정 제외 (12-19)
@@ -172,7 +186,7 @@
 | 정리 | 테스트 계정 정리 (`testadmin1`, 메일 테스트 계정 `+test` 등) | Keycloak 콘솔(VPN) |
 | 정리 | 다른 Google 계정에 잘못 만든 앱 비밀번호 삭제 | |
 | 정리 | `keycloak-config` ConfigMap의 `KC_PROXY_TRUSTED_ADDRESSES` 값 맞추기 | 지금은 Deployment env가 덮어씀 |
-| 보안 | server-lb `X-Forwarded-For` 위조 가능 여부 확인 → `$remote_addr`로 덮어쓰기 검토 | Keycloak·백엔드 기록 IP 모두 영향 |
+| 보안 | server-lb `X-Forwarded-For` 위조 가능 여부 확인 → `$remote_addr`로 덮어쓰기 검토 | Keycloak·백엔드 기록 IP 모두 영향. 12-21부터 A·B 두 대 모두 (`docs/lb-ha.md`) |
 | 보안 | NetworkPolicy: Keycloak 8443은 Envoy만 | k8s 담당 협의 |
 | 보안 | MySQL `root`@`%` → localhost (먼저 백업 전용 계정 + CronJob 변경) | |
 | 확인 | IoT 장치(출발지 133.186.246.68) 담당 팀원 확인 | 토큰 없이 5분마다 보냄. 숨긴 기록은 DB에 남아 있음 |

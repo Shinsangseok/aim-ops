@@ -44,3 +44,18 @@
 - private `aim-ops`를 server-dns에서 `git pull` 하려고 **읽기 전용 Deploy key** 등록
 - 키 `~/.ssh/aim-ops-deploy`, `~/.ssh/config`에 `Host github-aim-ops`(이 키만 사용), 원격 주소 `git@github-aim-ops:Shinsangseok/aim-ops.git`
 - 읽기 전용이라 서버에서 push는 안 됨(커밋은 GitHub 웹에서). 키가 새도 저장소를 바꿀 수 없음
+
+## 오후: Jenkins에서 MLflow 이름 쓰기 (12-21)
+- `aim-model-deploy`(aim-deploy `feat/model-deploy-automation`, `Jenkinsfile.model-deploy`)는 `MLFLOW_URL=http://mlflow.aim.internal`. buildah-agent는 server-ci 호스트 프로세스라 k8s 내부 주소는 `curl (6)`
+- 해결: server-ci `/etc/hosts`에 `10.10.2.12 mlflow.aim.internal` + cloud-init 템플릿 `hosts.redhat.tmpl`에도 추가(재부팅 대비, 백업 `.bak-20261221`). server-ci curl 200
+- 정리: 사람·클러스터 밖은 `mlflow.aim.internal`, Pod는 `mlflow.cnc-wearpoint.svc.cluster.local:5000`
+- Jenkins Replay는 이전 파라미터 재사용, 기본값은 한 번 실행 후 갱신 → #5·#6 실패 원인
+- 마지막 빌드 성공 여부: **확인 전**
+- 자세히 [mlflow-internal.md](mlflow-internal.md) "Jenkins에서 MLflow 부르기"
+
+## 오후: server-lb 이중화 반영 (12-21)
+- 팀원이 server-lb를 Nginx + Keepalived Active-Standby로 이중화(B 10.10.1.105, VIP 10.10.1.200, FIP → VIP). 관리형 LB 아님
+- Keepalived는 출발지 IP를 안 바꿔서 로그 IP 구분·관리자 차단(10.10.1.77만) 그대로
+- 우리 몫: B를 Ansible `[lb]`에 넣어 `lb.yml`로 A·B 설정을 같게 유지, 내부 split DNS를 VIP로(A가 죽어도 VPN 관리자 접속 유지)
+- 자세히 [lb-ha.md](lb-ha.md)
+
