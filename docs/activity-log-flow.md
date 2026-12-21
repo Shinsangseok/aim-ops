@@ -174,3 +174,18 @@ def list_audit_logs(...):
 | 아이디·이메일이 DB에 있나? | 없다. UUID만. 아이디는 볼 때 Keycloak에서 조회 |
 | 업로드가 느려지나? | 아니다. 응답이 끝난 뒤 별도 스레드에서 기록 |
 | 기록이 실패하면? | 업로드는 그대로 성공, 백엔드 로그에 `audit log write failed` |
+
+## 부록. 상세 팝업의 "추론 번호"는 어느 테이블? (12-21)
+
+| 화면 / 이름 | 테이블 | 내용 |
+|---|---|---|
+| 추론 번호 (예: #814) | `measurements.id` | 업로드 1건 = 1줄. 파일 이름·크기, 처리 상태. MLflow run 번호 **아님** |
+| 판정, 마모량(µm), 모델 이름·버전 | `predictions` (`measurement_id`로 연결) | 추론 결과. 조회 코드 `backend/app/api/routers/admin_measurements.py` |
+| (참고) MLflow | - | 모델 이름·버전만 제공 |
+| (참고) 추론 큐 (`SKIP LOCKED`) | `monitoring_inference_runs` | Set 1~8 재생 추론용. 업로드 추론과 **다른 표** |
+
+직접 보기 (k8s-control에서 mysql-0 접속 후 mysql 프롬프트):
+```sql
+SELECT * FROM measurements WHERE id=814\G
+SELECT * FROM predictions WHERE measurement_id=814\G
+```
