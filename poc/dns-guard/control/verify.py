@@ -7,20 +7,33 @@ from __future__ import annotations
 from . import config
 
 
+def passed_ok(ip: str, src_counts: dict, limit_qps, cfg=config) -> bool:
+    """그 출발지 쿼리 중 BIND에 닿은 양이 허용 범위인지. 차단이면 0건, 속도 제한이면 초당 LIMIT_QPS×1.2 이하.
+    src_counts는 최근 WINDOW_SEC초 동안 센 수."""
+    n = src_counts.get(ip, 0)
+    if limit_qps is None:
+        return n == 0
+    return n <= limit_qps * cfg.WINDOW_SEC * cfg.LIMIT_MARGIN
+
+
 def checks(blocked_ip: str, hits_before: int, hits_now: int, src_counts: dict,
-           stats: dict, base_nx: float, probes: list, cfg=config, blocked_rate: float = 0.0) -> list:
-    """이번 순간의 3가지 결과. blocked_rate = 최근 10초 동안 막힌 쿼리의 초당 수."""
-    # ① 막힌 출발지의 "폭주"가 BIND 앞에서 떨어지고 있고, BIND 기록에는 0건.
+           stats: dict, base_nx: float, probes: list, cfg=config, blocked_rate: float = 0.0,
+           limit_qps=None) -> list:
+    """이번 순간의 3가지 결과. blocked_rate = 최근 10초 동안 막힌 쿼리의 초당 수.
+    limit_qps가 있으면 속도 제한(그 출발지는 초당 limit_qps건까지 BIND에 닿음), 없으면 완전 차단."""
+    # ① 대상 출발지의 "폭주"가 BIND 앞에서 떨어지고 있고, BIND에 닿은 양은 허용 범위 (차단 0건 / 속도 제한 초당 N건 이하).
     #    막힌 수가 조금 느는 것만으로는 안 됨: 그 주소의 정상 쿼리(초당 20건)도 같이 막히기 때문.
-    #    폭주가 이미 멈췄으면 이 항목은 통과하지 못한다 (차단 효과를 숫자로 보일 수 없음). 12-20 실측에서 찾은 빈틈.
+    #    폭주가 이미 멈췄으면 이 항목은 통과하지 못한다 (대응 효과를 숫자로 보일 수 없음). 12-20 실측에서 찾은 빈틈.
     flood = blocked_rate >= cfg.RECHECK_FLOOD_QPS
-    zero = src_counts.get(blocked_ip, 0) == 0
-    c1 = {"id": 1, "name": "차단 대상의 폭주가 BIND 앞에서 막힘", "ok": flood and zero,
-          "note": "막힌 수 +%d (초당 %.0f건, 폭주 기준 %d 이상), BIND 기록 %d건" % (
-              hits_now - hits_before, blocked_rate, cfg.RECHECK_FLOOD_QPS, src_counts.get(blocked_ip, 0))}
+    passed = src_counts.get(blocked_ip, 0)
+    allow = "0건" if limit_qps is None else "초당 %d건 이하" % round(limit_qps * cfg.LIMIT_MARGIN)
+    c1 = {"id": 1, "name": "대상의 폭주가 BIND 앞에서 막힘", "ok": flood and passed_ok(blocked_ip, src_counts, limit_qps, cfg),
+          "note": "막힌 수 +%d (초당 %.0f건, 폭주 기준 %d 이상), BIND에 닿은 것 초당 %.0f건 (허용 %s)" % (
+              hits_now - hits_before, blocked_rate, cfg.RECHECK_FLOOD_QPS, passed / cfg.WINDOW_SEC, allow)}
 
     # ② BIND 숫자가 평소 수준: 초당 NXDOMAIN 수와 응답 시간
-    nx_limit = max(cfg.NX_RECOVER_FACTOR * (base_nx or 0.0), cfg.NX_RECOVER_FLOOR)
+    #    속도 제한이면 그 출발지가 초당 limit_qps건까지 들어오므로, 그만큼은 NXDOMAIN이 더 있어도 평소로 본다
+    nx_limit = max(cfg.NX_RECOVER_FACTOR * (base_nx or 0.0), cfg.NX_RECOVER_FLOOR) + (limit_qps or 0)
     oks = [p for p in probes if p["ok"]]
     avg_ms = sum(p["ms"] for p in oks) / len(oks) if oks else None
     nx_ok = stats is not None and stats["nx_rate"] <= nx_limit

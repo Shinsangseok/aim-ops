@@ -1,6 +1,11 @@
-# 실험 DNS(10.10.10.10) 차단 목록. 5분 만료(최대 15분)는 관제가 넣을 때 정함.
+# 실험 DNS(10.10.10.10) 차단·속도 제한 목록. 5분 만료(최대 15분)는 관제가 넣을 때 정함.
 # 불러오기: nft -f /etc/dnsguard/dnsguard.nft   (다시 불러오면 목록이 비워짐)
-# firewalld와 따로 노는 별도 표(table)라서 firewalld 규칙을 건드리지 않음 [미검증: 실험 VM에서 확인]
+# firewalld와 따로 노는 별도 표(table)라서 firewalld 규칙을 건드리지 않음 (12-20 실험 VM에서 차단 동작 확인)
+#
+# blocklist  완전 차단: 그 주소의 DNS 쿼리를 전부 버림
+# limitlist  속도 제한(12-21 추가): 그 주소의 DNS 쿼리를 초당 N건까지만 받고 넘는 것만 버림
+#            N은 관제가 정해서 보냄(dnsguard-cmd limit). ratelimit 사슬은 비워 두고 dnsguard-cmd가 채움.
+#            제한은 목록 전체가 나눠 씀 → 관제는 한 번에 한 주소만 제한함
 
 table inet dnsguard
 delete table inet dnsguard
@@ -11,9 +16,18 @@ table inet dnsguard {
         flags timeout
     }
 
+    set limitlist {
+        type ipv4_addr
+        flags timeout
+    }
+
+    chain ratelimit {
+    }
+
     chain input {
         type filter hook input priority -10; policy accept;
         ip saddr @blocklist udp dport 53 counter drop
         ip saddr @blocklist tcp dport 53 counter drop
+        ip saddr @limitlist jump ratelimit
     }
 }

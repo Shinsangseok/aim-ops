@@ -1,4 +1,8 @@
-"""관제 흐름: 탐지 → 분석 → 안전 검사 → 사람 승인 → 차단 → 복구 확인 → 재확인·해제, 모두 감사 로그.
+"""관제 흐름: 탐지 → 분석 → 안전 검사 → 사람 승인 → 대응 → 복구 확인 → 재확인·해제, 모두 감사 로그.
+
+대응은 출발지 하나에 기한을 둔 속도 제한(기본) 또는 차단(--block). 12-21 결정:
+영향이 적은 쪽(속도 제한)을 기본으로, 완전 차단은 옵션으로 남김. 격리(서버를 망에서 뺌)는 담당자가 프로그램 밖에서 판단.
+아래와 코드의 '차단'(block)은 두 방식을 함께 부르는 이름이다.
 
 상태
   NORMAL            평소. 숫자를 보며 베이스라인(평소 평균)을 고쳐 간다
@@ -21,21 +25,22 @@ from . import config, safety, verify
 from . import memo as memo_mod
 from .analyzer import analyze
 from .detector import Detector, candidates
-from .text import KIND_KO, describe
+from .text import ACT_KO, describe, kind_ko
 
 STATE_KO = {
     "NORMAL": "정상 감시 중",
     "PENDING_APPROVAL": "사람 승인 대기",
     "VERIFYING": "복구 확인 중",
-    "RECOVERED": "복구 확인됨 (차단 유지 중)",
-    "PENDING_EXTEND": "차단 연장 승인 대기",
+    "RECOVERED": "복구 확인됨 (대응 유지 중)",
+    "PENDING_EXTEND": "대응 연장 승인 대기",
     "NEEDS_OPERATOR": "운영자 판단 필요",
 }
 
 
 class Engine:
-    def __init__(self, clock, source, blocker, ai, audit, injector=None, cfg=config):
-        """clock·source·blocker·ai·injector는 바꿔 끼울 수 있다: 실제(main.py) 또는 가짜(sim.py, 시험)."""
+    def __init__(self, clock, source, blocker, ai, audit, injector=None, cfg=config, standby=None):
+        """clock·source·blocker·ai·injector는 바꿔 끼울 수 있다: 실제(main.py) 또는 가짜(sim.py, 시험).
+        standby: 예비 DNS 읽기(sources.StandbySource / FakeStandby). None이면 예비 없음(한 대 구조)."""
         self.clock, self.source, self.blocker, self.ai = clock, source, blocker, ai
         self.ai_on = getattr(ai, "name", "") != "off"   # --no-ai: AI를 부르지도, 화면·기록에 AI 줄을 남기지도 않음 (12-21 AI 보류 결정)
         self.audit, self.injector, self.cfg = audit, injector, cfg
@@ -46,6 +51,16 @@ class Engine:
         self._reset_incident()
         self.last = {}                     # 화면용 마지막 숫자
         self.hits_hist = deque(maxlen=64)  # (t, 막힌 수)
+        # 예비 DNS (12-21 이중화 계획): 보기만 한다. 탐지·대응 판단에는 쓰지 않는다
+        self.standby = standby
+        self.sb = None                     # 화면용 예비 DNS 마지막 상태
+        self.sb_hist = deque(maxlen=64)    # (t, 관제의 확인 조회를 뺀 누적 쿼리)
+        self.sb_serving_since = None       # 예비 DNS에 사용자 쿼리가 들어오기 시작한 시각
+        self.probe_each = []               # 화면용: 이름별 마지막 확인 결과 (주 / 예비)
+        # 이름 조회가 하나라도 실패한 시간(초). single = 주 DNS만 쓰는 PC, ha = 주·예비를 둘 다 적어 둔 PC
+        self.impact = {"single_sec": 0.0, "ha_sec": 0.0}
+        self.impact_fresh = True           # 다음 실패가 시작되면 0부터 다시 센다 (사건이 끝났거나 장애를 새로 주입함)
+        self.last_tick = None
         # 사건이 끝난 뒤 사실 표 + AI 인계 메모 초안. 다음 사건이 바로 시작돼도 지우지 않고 끝까지 받는다
         self.memo = None
         self.memo_job = None
@@ -70,6 +85,11 @@ class Engine:
         self.subsided_logged = False
 
     # ------------------------------------------------------------------
+    def act_ko(self) -> str:
+        """지금(또는 설정상) 대응의 한국어 이름: 속도 제한 / 차단. 화면·기록 문구에 쓴다."""
+        mode = (self.block or {}).get("mode") or self.cfg.RESPONSE
+        return ACT_KO.get(mode, "차단")
+
     def ev(self, kind: str, data: dict, actor: str = "system", incident=None) -> None:
         """감사 로그에 한 줄. actor = 누른 사람 이름 또는 system. incident를 주면 그 사건 번호로 남긴다."""
         self.audit.event(self.clock.now(), incident or self.incident or None, kind, actor, data)
@@ -94,6 +114,8 @@ class Engine:
                 self.ev("READ_ERROR", {"error": str(exc)[:200]})
                 return
             self.hits_hist.append((now, hits))
+            sb = self._read_standby(now, probes)
+            self._count_impact(now, probes, sb)
             stats = self.det.update(now, counters)
             j = self.det.judge(stats, learn=(self.state == "NORMAL"))
             self._poll_ai(now)
@@ -108,7 +130,69 @@ class Engine:
             if self.block:
                 self._on_block_timer(now)
 
-            self._record(now, stats, src, probes, hits, j)
+            self._record(now, stats, src, probes, hits, j, sb)
+
+    # ---- 예비 DNS 보기, 이름 조회 실패 시간 ----
+    def _read_standby(self, now, probes):
+        """예비 DNS에 같은 확인 조회를 보내고, 통계가 열려 있으면 받은 쿼리 수를 읽는다 (보기만 함).
+        예비 쪽 읽기가 실패해도 주 DNS 쪽 판단은 그대로 한다."""
+        if not self.standby:
+            return None
+        ip, names = self.cfg.STANDBY_DNS, self.cfg.PROBE_NAMES
+        sent = getattr(self.standby, "sent", 0)        # 지난 회차까지 관제가 보낸 확인 조회 수
+        client_qps, err = None, None
+        try:
+            client = self.standby.counters()["queries"] - sent   # 관제 조회를 뺀 것 = 다른 곳에서 온 쿼리
+            self.sb_hist.append((now, client))
+            old = [h for h in self.sb_hist if h[0] <= now - self.cfg.WINDOW_SEC]
+            t0, c0 = old[-1] if old else self.sb_hist[0]
+            if now > t0:
+                client_qps = max(0.0, client - c0) / (now - t0)   # 예비 BIND가 다시 켜지면 0부터 → 음수 방지
+        except Exception as exc:
+            err = str(exc)[:120]
+        try:
+            res = self.standby.probe(names)
+        except Exception:
+            res = [{"name": n, "ok": False, "ms": 1000.0} for n in names]
+        oks = [p for p in res if p["ok"]]
+        prev = self.sb or {}
+        cur = {"ip": ip, "name": "예비 DNS", "ok": len(oks) == len(res), "each": [p["ok"] for p in res],
+               "probe_ok": "%d/%d" % (len(oks), len(res)),
+               "probe_ms": round(sum(p["ms"] for p in oks) / len(oks), 1) if oks else None,
+               "client_qps": round(client_qps, 1) if client_qps is not None else None,
+               "serving": client_qps is not None and client_qps >= self.cfg.STANDBY_SERVING_QPS,
+               "stats_error": err}
+        if prev.get("ok", True) and not cur["ok"]:
+            self.ev("STANDBY_DOWN", {"ip": ip, "probe_ok": cur["probe_ok"]})
+        elif prev and not prev["ok"] and cur["ok"]:
+            self.ev("STANDBY_UP", {"ip": ip, "probe_ok": cur["probe_ok"]})
+        if cur["serving"] and not prev.get("serving"):
+            self.sb_serving_since = now
+            self.ev("STANDBY_SERVING", {"ip": ip, "client_qps": cur["client_qps"],
+                                        "primary_probe_ok": "%d/%d" % (sum(1 for p in probes if p["ok"]), len(probes))})
+        elif prev.get("serving") and not cur["serving"]:
+            self.ev("STANDBY_IDLE", {"ip": ip, "served_sec": round(now - (self.sb_serving_since or now))})
+        self.sb = cur
+        return cur
+
+    def _count_impact(self, now, probes, sb):
+        """이름 조회가 하나라도 실패한 시간을 두 가지로 센다.
+        single_sec = 주 DNS만 쓰는 PC가 겪는 시간, ha_sec = 주·예비를 둘 다 적어 둔 PC가 겪는 시간(둘 다 답이 없을 때만).
+        관제의 확인 조회(2초마다)로 잰 값이라 2초 단위다. 예비가 없으면 두 값이 같다."""
+        dt = min(now - self.last_tick, 2 * self.cfg.POLL_SEC) if self.last_tick is not None else 0.0
+        self.last_tick = now
+        sb_each = sb["each"] if sb else [False] * len(probes)
+        self.probe_each = [{"name": p["name"], "ok": p["ok"], "sb_ok": s if sb else None}
+                           for p, s in zip(probes, sb_each)]
+        single = any(not p["ok"] for p in probes)
+        both = any(not p["ok"] and not s for p, s in zip(probes, sb_each))
+        if single and self.impact_fresh:
+            self.impact = {"single_sec": 0.0, "ha_sec": 0.0}
+            self.impact_fresh = False
+        if single:
+            self.impact["single_sec"] += dt
+        if both:
+            self.impact["ha_sec"] += dt
 
     def _watch_subside(self, now, stats):
         """승인 대기 중 폭주가 멈추면 알린다. 상태는 바꾸지 않음 (판단은 사람이)."""
@@ -133,7 +217,7 @@ class Engine:
         self.ev("DETECTED", {"reasons": j["reasons"], "qps": round(stats["qps"]),
                              "nx_ratio": round(stats["nx_ratio"], 3),
                              "base_qps": round(self.det.base_qps or 0)})
-        self.analysis = analyze(stats, self.det.base_qps, self.det.base_nx, self.cands, src["names"])
+        self.analysis = analyze(stats, self.det.base_qps, self.det.base_nx, self.cands, src["names"], self.cfg)
         self.ev("ANALYZED", {"summary": self.analysis["summary"],
                              "rule": {k: self.analysis[k] for k in ("attack", "source", "action")},
                              "evidence": self.analysis["evidence"],
@@ -180,7 +264,7 @@ class Engine:
                 q = self._quiet_sec(now)
                 if q is not None and q >= self.cfg.WINDOW_SEC:
                     # 멈춘 폭주는 막지 않는다: 지금 막으면 그 서버의 정상 쿼리만 막힘 (12-20 실측)
-                    reason = "폭주가 %d초째 멈춰 있어 차단하지 않음 (지금 막으면 정상 쿼리만 막힘)" % q
+                    reason = "폭주가 %d초째 멈춰 있어 대응하지 않음 (멈춘 서버에 걸 이유 없음)" % q
                     self.ev("APPROVE_REFUSED", {"reason": reason, "quiet_sec": q}, actor=operator)
                     return {"ok": False, "error": reason}
                 return self._do_block(now, operator)
@@ -208,6 +292,7 @@ class Engine:
             if not self.block:
                 return {"ok": False, "error": "차단 중인 대상 없음"}
             ip = self.block["ip"]
+            act = self.act_ko()
             rate = round(self._hits_rising(self.clock.now()) / self.cfg.WINDOW_SEC)   # 풀기 직전 막히던 쿼리 (초당)
             try:
                 self.blocker.unblock(ip)
@@ -215,13 +300,13 @@ class Engine:
                 self.ev("UNBLOCK_ERROR", {"ip": ip, "error": str(exc)[:200]}, actor=operator)
                 return {"ok": False, "error": "해제 실패"}
             self.ev("UNBLOCKED", {"ip": ip, "name": config.host_name(ip), "blocked_qps": rate,
-                                  "flood_qps": self.cfg.RECHECK_FLOOD_QPS}, actor=operator)
+                                  "flood_qps": self.cfg.RECHECK_FLOOD_QPS, "act_ko": act}, actor=operator)
             self.block = None
             if self.state in ("VERIFYING", "PENDING_EXTEND"):
-                self.need_reason = "복구 확인 전에 사람이 차단을 풀었음"
+                self.need_reason = "복구 확인 전에 사람이 %s을 풀었음" % act
                 self._set("NEEDS_OPERATOR", self.need_reason)
             elif self.state == "RECOVERED":
-                self._close("사람이 차단 해제")
+                self._close("사람이 %s 해제" % act)
             return {"ok": True}
 
     def close(self, operator: str) -> dict:
@@ -247,6 +332,8 @@ class Engine:
             if self.state != "NORMAL" or self.det.learning(self.clock.now()):
                 return {"ok": False, "error": "평소 상태에서만 (베이스라인 측정 중이면 잠시 뒤)"}
             res = self.injector.start()
+            self.impact = {"single_sec": 0.0, "ha_sec": 0.0}   # 새 시연: 실패 시간을 0부터
+            self.impact_fresh = True
             self.ev("INJECT", {"scenario": "server-ci 역할 랜덤 서브도메인 공격", "max_sec": 120,
                                "target": config.LAB_DNS}, actor=operator)
             return res
@@ -270,24 +357,26 @@ class Engine:
             self.need_reason = "실행 직전 안전 검사 실패: " + again["reason"]
             self._set("NEEDS_OPERATOR", self.need_reason)
             return {"ok": False, "error": self.need_reason}
-        ip, ttl = p["ip"], int(p["ttl"])
+        ip, ttl, lim = p["ip"], int(p["ttl"]), p.get("limit_qps")
         info = {"proposal": p["label"]}
         if self.ai_on:
             info["ai_at_approval"] = self.ai_result["status"] if self.ai_result else "PENDING"
         self.ev("APPROVED", info, actor=operator)
         hits0 = self.blocker.hits()
         try:
-            self.blocker.block(ip, ttl)
+            self.blocker.block(ip, ttl, limit_qps=lim if p["action"] == "LIMIT_SRC" else None)
         except Exception as exc:
-            self.ev("BLOCK_ERROR", {"ip": ip, "error": str(exc)[:200]})
-            self.need_reason = "차단 명령 실패"
+            self.ev("BLOCK_ERROR", {"ip": ip, "error": str(exc)[:200], "act_ko": ACT_KO.get(p["action"], "차단")})
+            self.need_reason = "%s 명령 실패" % ACT_KO.get(p["action"], "차단")
             self._set("NEEDS_OPERATOR", self.need_reason)
             return {"ok": False, "error": self.need_reason}
         self.times["approved"] = now
-        self.block = {"ip": ip, "target": p["target"], "first": now, "expires": now + ttl, "hits0": hits0}
-        self.ev("BLOCKED", {"ip": ip, "name": config.host_name(ip), "ttl": ttl})
+        self.block = {"ip": ip, "target": p["target"], "first": now, "expires": now + ttl, "hits0": hits0,
+                      "mode": p["action"], "limit_qps": lim if p["action"] == "LIMIT_SRC" else None}
+        self.ev("BLOCKED", {"ip": ip, "name": config.host_name(ip), "ttl": ttl,
+                            "mode": self.block["mode"], "limit_qps": self.block["limit_qps"], "act_ko": self.act_ko()})
         self.verifier = verify.Verifier(now, self.cfg)
-        self._set("VERIFYING", "차단 실행 → 숫자로 복구 확인")
+        self._set("VERIFYING", "%s 실행 → 숫자로 복구 확인" % self.act_ko())
         return {"ok": True}
 
     def _do_extend(self, now, operator):
@@ -295,22 +384,22 @@ class Engine:
         b = self.block
         left_total = b["first"] + self.cfg.MAX_BLOCK_TTL_SEC - now
         ttl = int(min(self.cfg.BLOCK_TTL_SEC, left_total))
-        p = {"action": "BLOCK_SRC", "target": b["target"], "ip": b["ip"], "ttl": ttl}
+        p = {"action": b["mode"], "target": b["target"], "ip": b["ip"], "ttl": ttl, "limit_qps": b["limit_qps"]}
         again = safety.check(p, self.cands, self.cfg)
         if not again["ok"] or ttl <= 0:
             self.need_reason = "연장 안전 검사 실패: " + (again["reason"] or "최대 기한 도달")
             self._set("NEEDS_OPERATOR", self.need_reason)
             return {"ok": False, "error": self.need_reason}
         try:
-            self.blocker.block(b["ip"], ttl)
+            self.blocker.block(b["ip"], ttl, limit_qps=b["limit_qps"])
         except Exception as exc:
-            self.ev("BLOCK_ERROR", {"ip": b["ip"], "error": str(exc)[:200]})
+            self.ev("BLOCK_ERROR", {"ip": b["ip"], "error": str(exc)[:200], "act_ko": self.act_ko()})
             return {"ok": False, "error": "연장 명령 실패"}
         b["expires"] = now + ttl
         self.recheck_done = False
-        self.ev("EXTENDED", {"ip": b["ip"], "ttl": ttl,
-                             "total_sec": round(b["expires"] - b["first"])}, actor=operator)
-        self._set("RECOVERED", "차단 연장")
+        self.ev("EXTENDED", {"ip": b["ip"], "ttl": ttl, "total_sec": round(b["expires"] - b["first"]),
+                             "act_ko": self.act_ko()}, actor=operator)
+        self._set("RECOVERED", "%s 연장" % self.act_ko())
         return {"ok": True}
 
     # ---- 복구 확인 ----
@@ -319,40 +408,43 @@ class Engine:
         b = self.block
         rate = self._hits_rising(now) / self.cfg.WINDOW_SEC
         self.checks = verify.checks(b["ip"], b["hits0"], hits, src["counts"], stats, self.det.base_nx, probes, self.cfg,
-                                    blocked_rate=rate)
+                                    blocked_rate=rate, limit_qps=b["limit_qps"])
         r = self.verifier.step(now, self.checks)
         if r == "PASS":
             self.times["recovered"] = now
             self.ev("RECOVERED", {"checks": self.checks,
                                   "detect_to_recover_sec": round(now - self.times["detected"], 1),
-                                  "block_to_recover_sec": round(now - self.times["approved"], 1)})
+                                  "block_to_recover_sec": round(now - self.times["approved"], 1), "act_ko": self.act_ko()})
             self._set("RECOVERED", "복구 확인 3가지 10초 유지")
         elif r == "FAIL":
             self.ev("VERIFY_FAILED", {"checks": self.checks})
             c1, c2, c3 = self.checks
-            if not c1["ok"] and c2["ok"] and c3["ok"] and src["counts"].get(b["ip"], 0) == 0:
-                self.need_reason = ("폭주가 이미 멈춘 것으로 보임: DNS는 정상이지만 차단 효과를 숫자로 확인할 수 없음. "
-                                    "'차단으로 복구'로 기록하지 않음")
+            if not c1["ok"] and c2["ok"] and c3["ok"] and verify.passed_ok(b["ip"], src["counts"], b["limit_qps"], self.cfg):
+                act = self.act_ko()
+                self.need_reason = ("폭주가 이미 멈춘 것으로 보임: DNS는 정상이지만 %s 효과를 숫자로 확인할 수 없음. "
+                                    "'%s으로 복구'로 기록하지 않음" % (act, act))
             else:
                 self.need_reason = "복구 확인 실패 (%d초 안에 통과 못 함)" % self.cfg.VERIFY_TIMEOUT_SEC
             self._set("NEEDS_OPERATOR", self.need_reason)
 
     # ---- 만료 1분 전 재확인, 만료 ----
     def _hits_rising(self, now) -> int:
-        """최근 10초 동안 차단으로 떨어진 쿼리 수 (나누기 10 = 초당)."""
+        """최근 10초 동안 차단·속도 제한으로 떨어진 쿼리 수 (나누기 10 = 초당).
+        제한 값이 바뀌면 dnsguard-cmd가 규칙을 새로 써서 카운터가 0부터 다시 셀 수 있다 → 음수는 0으로."""
         old = [h for t, h in self.hits_hist if t <= now - self.cfg.WINDOW_SEC]
         if not old:
             return 0
-        return self.hits_hist[-1][1] - old[-1]
+        return max(0, self.hits_hist[-1][1] - old[-1])
 
     def _on_block_timer(self, now):
         """차단 기한 관리: 만료 1분 전 재확인(폭주 계속이면 연장 제안), 만료면 해제·사건 종료."""
         b = self.block
         if now >= b["expires"]:
-            self.ev("EXPIRED", {"ip": b["ip"], "total_sec": round(b["expires"] - b["first"])})
+            act = self.act_ko()
+            self.ev("EXPIRED", {"ip": b["ip"], "total_sec": round(b["expires"] - b["first"]), "act_ko": act})
             self.block = None
             if self.state in ("RECOVERED", "PENDING_EXTEND"):
-                self._close("차단 기한 만료 → 자동 해제")
+                self._close("%s 기한 만료 → 자동 해제" % act)
             return
         if self.state == "RECOVERED" and not self.recheck_done and now >= b["expires"] - self.cfg.RECHECK_BEFORE_SEC:
             self.recheck_done = True
@@ -366,7 +458,7 @@ class Engine:
                 self._set("PENDING_EXTEND", "막힌 폭주가 계속 들어옴")
             else:
                 self.ev("RECHECK", {**info, "result": "최대 15분 도달 → 사람 판단"})
-                self.need_reason = "최대 차단 기한 도달, 공격 계속 → 격리 필요"
+                self.need_reason = "최대 %s 기한 도달, 공격 계속 → 격리 판단 필요 (담당자)" % self.act_ko()
                 self._set("NEEDS_OPERATOR", self.need_reason)
 
     def _quiet_sec(self, now):
@@ -380,6 +472,7 @@ class Engine:
         self.ev("INCIDENT_CLOSED", {"why": why, "verified": "recovered" in self.times,
                                     "probe_ok": self.last.get("probe_ok"), "probe_ms": self.last.get("probe_ms")})
         self._set("NORMAL", why)
+        self.impact_fresh = True   # 다음 실패부터는 새로 센다 (지금 값은 화면에 남김)
         self.det.reset_streak()
         self._start_memo()
 
@@ -419,7 +512,7 @@ class Engine:
                                 "raw": (r["raw"] or "")[:1000]}, incident=self.memo["incident"])   # 메모가 늦게 와도 원래 사건에 기록
 
     # ---- 기록과 화면 ----
-    def _record(self, now, stats, src, probes, hits, j):
+    def _record(self, now, stats, src, probes, hits, j, sb=None):
         """화면용 마지막 숫자를 갱신하고, 실행 기록 파일에 한 줄 (발표 화면 재생용)."""
         total = sum(src["counts"].values()) or 1
         shares = {ip: round(n / total, 3) for ip, n in sorted(src["counts"].items(), key=lambda kv: -kv[1])[:4]}
@@ -435,7 +528,10 @@ class Engine:
                            sorted(src["counts"].items(), key=lambda kv: -kv[1])[:4]},
                "probe_ok": "%d/%d" % (len(oks), len(probes)),
                "probe_ms": round(sum(p["ms"] for p in oks) / len(oks), 1) if oks else None,
-               "blocked_hits": hits, "anomalous": j["anomalous"]}
+               "blocked_hits": hits, "anomalous": j["anomalous"],
+               "impact_single_sec": round(self.impact["single_sec"], 1), "impact_ha_sec": round(self.impact["ha_sec"], 1)}
+        if sb:   # 예비 DNS가 있을 때만 (없으면 기록 모양은 예전 그대로)
+            row.update(sb_probe_ok=sb["probe_ok"], sb_probe_ms=sb["probe_ms"], sb_client_qps=sb["client_qps"])
         self.last = row
         self.audit.tick(row)
 
@@ -449,6 +545,7 @@ class Engine:
                          "blocked_qps": round(self._hits_rising(now) / self.cfg.WINDOW_SEC),
                          "flood_qps": self.cfg.RECHECK_FLOOD_QPS,
                          "left_sec": max(0, round(self.block["expires"] - now)),
+                         "mode": self.block["mode"], "limit_qps": self.block["limit_qps"], "act_ko": self.act_ko(),
                          "total_sec": round(self.block["expires"] - self.block["first"])}
             return {
                 "now": round(now, 1), "state": self.state, "state_ko": STATE_KO[self.state],
@@ -458,15 +555,22 @@ class Engine:
                 "safety": self.safety_results and [{k: r[k] for k in ("rank", "label", "ok", "reason")}
                                                    for r in self.safety_results],
                 "chosen": self.chosen and self.chosen["label"],
-                "ai_on": self.ai_on, "ai": self.ai_result, "block": block, "checks": self.checks,
+                "ai_on": self.ai_on, "ai": self.ai_result, "block": block, "act_ko": self.act_ko(),
+                "limit_qps": self.cfg.LIMIT_QPS if self.cfg.RESPONSE == "LIMIT_SRC" else None, "checks": self.checks,
                 "need_reason": self.need_reason if self.state == "NEEDS_OPERATOR" else None,
-                "events": [{"t": e["t"], "kind": KIND_KO.get(e["kind"], e["kind"]), "actor": e["actor"],
+                "events": [{"t": e["t"], "kind": kind_ko(e), "actor": e["actor"],
                             "text": describe(e)} for e in self.audit.events[-25:]
                            if e["kind"] not in ("AI_ASKED", "MEMO_ASKED")],
                 "can_inject": self.injector is not None,
                 "quiet_sec": self._quiet_sec(now),
                 "quiet_min": self.cfg.WINDOW_SEC,
                 "memo": self.memo,
+                # ---- 지도 화면(/ha)용 (12-21) ----
+                "standby": self.sb,                       # 예비 DNS 마지막 상태. 예비가 없으면 None
+                "probes": self.probe_each,                # 이름별 확인 결과 (주 / 예비)
+                "impact": {k: round(v, 1) for k, v in self.impact.items()},
+                "site": {"primary": {"ip": config.LAB_DNS, "name": config.host_name(config.LAB_DNS)},
+                         "source": {"ip": config.CI_ROLE, "name": config.host_name(config.CI_ROLE)}},
             }
 
     def run(self, stop: threading.Event, until: float | None = None) -> None:

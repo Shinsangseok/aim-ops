@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from control import sim
+from control import config, sim
 
 
 def kinds(eng):
@@ -131,6 +131,47 @@ class EngineFlowTest(unittest.TestCase):
         self.assertEqual(snap["memo"]["status"], "OFF")
         self.assertFalse(any("AI 교차 확인" in r[1] for r in snap["memo"]["rows"]))   # "NXDOMAIN"에도 AI 글자가 있어 문구로 찾음
 
+    def test_limit_is_default_and_lets_normal_queries_through(self):
+        # 12-21 결정: 기본은 속도 제한. 그 출발지는 초당 LIMIT_QPS건까지 BIND에 닿고, 넘는 것만 버림
+        eng = sim.run_scenario("main", self.tmp, quiet=True, no_ai=True)
+        blk = next(e for e in eng.audit.events if e["kind"] == "BLOCKED")
+        self.assertEqual(blk["data"]["mode"], "LIMIT_SRC")
+        self.assertEqual(blk["data"]["limit_qps"], config.LIMIT_QPS)
+        self.assertIn("RECOVERED", kinds(eng))
+        rec = next(e for e in eng.audit.events if e["kind"] == "RECOVERED")
+        self.assertIn("초당 %d건" % config.LIMIT_QPS, rec["data"]["checks"][0]["note"])   # 닿은 양을 보여 줌
+        summ = next(e for e in eng.audit.events if e["kind"] == "SUMMARY")["data"]
+        self.assertIn("속도 제한", summ["data"]["proposal"])
+        self.assertFalse(any("차단" in r[1] for r in summ["rows"]))          # 표에 '차단'이라고 쓰지 않음
+        self.assertIn("속도 제한 실행", [e["kind"] for e in eng.snapshot()["events"]])
+
+    def test_block_option_keeps_old_behaviour(self):
+        # --block: 예전 완전 차단. 흐름·결과가 속도 제한과 같아야 한다
+        expect = {"main": "NORMAL", "two_sources": "NEEDS_OPERATOR", "ends_at_approval": "NEEDS_OPERATOR",
+                  "persist": "NEEDS_OPERATOR", "late_approve": "NORMAL"}
+        for name, state in expect.items():
+            eng = sim.run_scenario(name, self.tmp, quiet=True, no_ai=True, block=True)
+            self.assertEqual(eng.state, state, name)
+            for e in [e for e in eng.audit.events if e["kind"] == "BLOCKED"]:
+                self.assertEqual(e["data"]["mode"], "BLOCK_SRC", name)
+                self.assertIsNone(e["data"]["limit_qps"], name)
+        eng = sim.run_scenario("main", self.tmp, quiet=True, no_ai=True, block=True)
+        rec = next(e for e in eng.audit.events if e["kind"] == "RECOVERED")
+        self.assertIn("허용 0건", rec["data"]["checks"][0]["note"])
+        summ = next(e for e in eng.audit.events if e["kind"] == "SUMMARY")["data"]
+        self.assertIn("차단", summ["data"]["proposal"])
+        self.assertNotIn("속도 제한", summ["data"]["proposal"])
+
+    def test_limit_mode_same_outcomes_as_block(self):
+        # 속도 제한이어도 빈틈 잡기(남은 폭주, 이미 멈춘 폭주, 15분 상한)는 그대로
+        for name, state in (("two_sources", "NEEDS_OPERATOR"), ("ends_at_approval", "NEEDS_OPERATOR"),
+                            ("persist", "NEEDS_OPERATOR"), ("unblock_early", None)):
+            eng = sim.run_scenario(name, self.tmp, quiet=True, no_ai=True)
+            if state:
+                self.assertEqual(eng.state, state, name)
+        eng = sim.run_scenario("persist", self.tmp, quiet=True, no_ai=True)
+        self.assertIn("격리 판단", eng.need_reason)                          # 15분이 지나면 담당자에게 넘김
+
     def test_buttons_refuse_in_wrong_state(self):
         eng = self.run_sc("main")
         self.assertFalse(eng.approve("x")["ok"])
@@ -140,3 +181,60 @@ class EngineFlowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StandbyTest(unittest.TestCase):
+    """예비 DNS 보기와 '이름 조회가 실패한 시간' (12-21 이중화 계획, 가짜 숫자)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_without_standby_snapshot_says_none(self):
+        eng = sim.run_scenario("main", self.tmp, quiet=True, no_ai=True)
+        snap = eng.snapshot()
+        self.assertIsNone(snap["standby"])
+        self.assertNotIn("sb_probe_ok", eng.last)                 # 기록 모양은 예전 그대로
+        # 폭주 중 주 DNS 조회가 실패했으므로 실패 시간이 잡히고, 예비가 없으면 두 값이 같다
+        self.assertGreater(snap["impact"]["single_sec"], 0)
+        self.assertEqual(snap["impact"]["single_sec"], snap["impact"]["ha_sec"])
+
+    def test_standby_takes_over_and_returns(self):
+        eng = sim.run_scenario("main", self.tmp, quiet=True, no_ai=True, standby=True)
+        k = kinds(eng)
+        self.assertIn("STANDBY_SERVING", k)
+        self.assertIn("STANDBY_IDLE", k)
+        self.assertLess(k.index("STANDBY_SERVING"), k.index("BLOCKED"))    # 승인을 기다리는 동안 예비가 받음
+        self.assertLess(k.index("BLOCKED"), k.index("STANDBY_IDLE"))       # 속도 제한 뒤 대기로 돌아감
+        snap = eng.snapshot()
+        self.assertEqual(snap["standby"]["probe_ok"], "6/6")
+        self.assertFalse(snap["standby"]["serving"])
+        self.assertGreater(snap["impact"]["single_sec"], 0)      # 주 DNS만 쓰는 PC는 실패를 겪음
+        self.assertEqual(snap["impact"]["ha_sec"], 0)            # 두 DNS를 쓰는 PC는 겪지 않음
+        self.assertEqual(eng.state, "NORMAL")                    # 예비를 붙여도 대응 흐름은 같음
+        self.assertIn("RECOVERED", k)
+
+    def test_standby_is_protected_from_response(self):
+        cfg_ips = sim.config.PROTECTED_IPS
+        eng = sim.run_scenario("main", self.tmp, quiet=True, no_ai=True, standby=True)
+        self.assertIn(sim.FAKE_STANDBY, eng.cfg.PROTECTED_IPS)
+        self.assertNotIn(sim.FAKE_STANDBY, cfg_ips)              # 기본 설정은 바꾸지 않음
+
+    def test_standby_read_failure_does_not_stop_detection(self):
+        from control.sources import FakeStandby
+        orig = FakeStandby.__init__
+
+        def down(self, world, down=False):
+            orig(self, world, down=True)
+        FakeStandby.__init__ = down
+        try:
+            eng = sim.run_scenario("main", self.tmp, quiet=True, no_ai=True, standby=True)
+        finally:
+            FakeStandby.__init__ = orig
+        k = kinds(eng)
+        self.assertIn("STANDBY_DOWN", k)
+        self.assertNotIn("READ_ERROR", k)                        # 예비가 죽어도 주 DNS 감시는 계속
+        self.assertIn("RECOVERED", k)
+        snap = eng.snapshot()
+        self.assertFalse(snap["standby"]["ok"])
+        self.assertIsNone(snap["standby"]["client_qps"])
+        self.assertEqual(snap["impact"]["single_sec"], snap["impact"]["ha_sec"])   # 예비도 답이 없으면 차이가 없음

@@ -27,6 +27,23 @@ PROTECTED_NETS = {
     ipaddress.ip_network("10.10.1.0/24"): "관리망 (Service-public: VPN·Bastion)",
 }
 
+# ---- 대응 방식 (12-21 결정) ----
+# 기본은 속도 제한: 그 출발지의 쿼리를 초당 LIMIT_QPS건까지만 받고 넘는 것만 버림 (가장 약한 조치부터).
+#   - 운영에서 다른 사람이 작업 중이라 영향이 적은 쪽을 기본으로 함
+#   - 측정상 운영 server-ci는 평소 BIND를 쓰지 않지만(10분 0건), 다른 환경에서는 막을 서버가 BIND를 쓸 수 있음
+# 완전 차단(BLOCK_SRC, --block)은 실험망에서 검증한 방식이라 지우지 않고 옵션으로 남김.
+# 격리(서버를 네트워크에서 떼기)는 이 프로그램이 하지 않음. 담당자가 판단 (server-ci-recovery.md)
+RESPONSE = "LIMIT_SRC"       # "LIMIT_SRC"(속도 제한) 또는 "BLOCK_SRC"(완전 차단)
+LIMIT_QPS = 50               # 속도 제한 때 그 출발지에서 받는 초당 쿼리 수 [제안: 그 출발지의 평소 쿼리를 재고 정함]
+LIMIT_MARGIN = 1.2           # 복구 확인 ①: BIND에 닿은 그 출발지 쿼리가 LIMIT_QPS의 1.2배 이하면 "제한이 걸림"으로 봄 (측정 오차 여유)
+
+# ---- 예비 DNS (12-21 이중화 계획, docs/dns-security/plan-ha.md) ----
+# 관제는 예비 DNS를 "보기만" 한다: 정상 조회 확인을 보내고, 통계가 열려 있으면 받은 쿼리 수를 읽는다.
+# 예비 DNS의 설정이나 방화벽은 바꾸지 않는다.
+STANDBY_DNS = None            # 예비 DNS 주소. None이면 예비 없음(한 대 구조). main.py --standby <주소>로 켬
+STANDBY_STATS_PORT = 8053     # 예비 DNS의 BIND 통계 포트. 못 읽으면 받은 쿼리 수 없이 정상 조회 확인만 함
+STANDBY_SERVING_QPS = 0.3     # 관제의 확인 조회를 뺀 쿼리가 초당 이만큼 이상이면 "예비가 대신 응답 중" [제안값: 발표자 PC 한 대 기준]
+
 # ---- 시간 (요약본 0-3) ----
 POLL_SEC = 2                 # 숫자 읽기 주기
 WINDOW_SEC = 10              # 평균 내는 구간
@@ -68,6 +85,10 @@ OLLAMA_MODEL = "qwen3:1.7b"  # [제안] 모델 시험 결과로 바꿈
 WEB_HOST = "0.0.0.0"          # 관제 VM의 모든 주소에서 열림. 보안 그룹이 sg-vpn·sg-lab만 받음
 WEB_PORT = 8080               # [제안]
 
+# ---- 지도 화면 (/ha) ----
+# 화면 파일은 docs/dns-security/demo-ha.html 하나다. 관제 VM에 poc/dns-guard만 복사했다면 그 파일을 control/ha.html로 복사한다.
+HA_PAGE_PATHS = ["control/ha.html", "../../docs/dns-security/demo-ha.html"]   # poc/dns-guard 폴더 기준, 먼저 있는 것을 씀
+
 # ---- 기록 ----
 DB_PATH = "dnsguard.sqlite"
 RECORD_PATH = "run-record.jsonl"
@@ -80,3 +101,15 @@ BIND_STATS_URL = "http://%s:8053/json/v1/server" % LAB_DNS
 
 def host_name(ip: str) -> str:
     return HOST_NAMES.get(ip, ip)
+
+
+class Override:
+    """설정 일부만 바꾼 사본 (예: --block으로 차단 방식 시연). 나머지 값은 이 파일 그대로 읽는다."""
+
+    def __init__(self, **values):
+        self._values = values
+
+    def __getattr__(self, name):
+        if name in self._values:
+            return self._values[name]
+        return globals()[name]

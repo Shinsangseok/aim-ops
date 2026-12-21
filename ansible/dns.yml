@@ -78,6 +78,17 @@
       changed_when: "'CHANGED' in fw.stdout"
       when: named_manage_service | bool
 
+    - name: 방화벽(firewalld)이 켜져 있으면 통계 포트 허용 (dns_stats_allow를 적은 서버만, 예비 DNS)
+      ansible.builtin.shell: |
+        systemctl is-active -q firewalld || exit 0
+        firewall-cmd -q --query-port={{ dns_stats_port | default(8053) }}/tcp && exit 0
+        firewall-cmd -q --permanent --add-port={{ dns_stats_port | default(8053) }}/tcp && firewall-cmd -q --reload && echo CHANGED
+      register: fw_stats
+      changed_when: "'CHANGED' in fw_stats.stdout"
+      when:
+        - named_manage_service | bool
+        - dns_stats_allow | default([]) | length > 0
+
     - name: named 부팅 시 자동 시작 + 실행
       ansible.builtin.systemd:
         name: "{{ named_service }}"

@@ -5,6 +5,7 @@
   python3 -m control.sim main --web      # 승인 화면을 띄우고 실제 시간으로 (사람이 버튼을 누름)
   python3 -m control.sim main --web --speed 5   # 5배속
   python3 -m control.sim all --no-ai     # AI 없이 (12-21 AI 보류 결정 뒤 기본)
+  python3 -m control.sim main --block    # 속도 제한(기본) 대신 완전 차단으로
 
 숫자는 모두 가짜다. 실제 실험 기록은 control.main으로 만든다.
 """
@@ -20,14 +21,15 @@ from .ai import FakeAI, NoAI
 from .audit import Audit
 from .clock import SimClock
 from .engine import Engine
-from .sources import FakeBlocker, FakeInjector, FakeWorld
-from .text import KIND_KO, describe
+from .sources import FakeBlocker, FakeInjector, FakeStandby, FakeWorld
+from .text import KIND_KO, describe, kind_ko
 
 CI = config.CI_ROLE
+FAKE_STANDBY = "10.10.10.11"   # 시뮬레이터 안에만 있는 가짜 예비 DNS 주소
 
 SCENARIOS = {
     "main": {
-        "desc": "기본: server-ci 역할이 랜덤 서브도메인 공격(초당 2,400건, 120초) → 2순위 차단 → 복구 확인 → 기한에 해제",
+        "desc": "기본: server-ci 역할이 랜덤 서브도메인 공격(초당 2,400건, 120초) → 2순위 대응(기본 속도 제한) → 복구 확인 → 기한에 해제",
         "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
         "approve_after": 12, "end": 420,
     },
@@ -43,12 +45,12 @@ SCENARIOS = {
         "approve_after": 12, "end": 120,
     },
     "protected": {
-        "desc": "폭주 출처가 VPN 사용자 주소(관리망) → 보호 대상이라 차단 거부 → 운영자 판단",
+        "desc": "폭주 출처가 VPN 사용자 주소(관리망) → 보호 대상이라 대응 거부 → 운영자 판단",
         "attacks": [{"ip": "10.10.1.77", "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
         "approve_after": 12, "end": 120,
     },
     "two_sources": {
-        "desc": "두 곳에서 폭주(53%/47%) → 큰 쪽만 차단 → 남은 폭주로 복구 확인 실패 → 운영자 판단",
+        "desc": "두 곳에서 폭주(53%/47%) → 큰 쪽만 대응 → 남은 폭주로 복구 확인 실패 → 운영자 판단",
         "attacks": [{"ip": CI, "start": 40, "duration": 300, "qps": 1600.0, "nx": 0.98},
                     {"ip": "10.10.10.21", "start": 40, "duration": 300, "qps": 1400.0, "nx": 0.98}],
         "approve_after": 12, "end": 160,
@@ -74,7 +76,7 @@ SCENARIOS = {
         "approve_after": 145, "close_if_refused": True, "end": 320,
     },
     "ends_at_approval": {
-        "desc": "승인하는 순간 폭주가 끝남 (멈춘 지 10초 전) → 차단은 됐지만 효과를 숫자로 확인 못 함 → '차단으로 복구'로 기록하지 않음",
+        "desc": "승인하는 순간 폭주가 끝남 (멈춘 지 10초 전) → 대응은 됐지만 효과를 숫자로 확인 못 함 → '대응으로 복구'로 기록하지 않음",
         "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
         "approve_after": 118, "end": 260,
     },
@@ -84,7 +86,7 @@ SCENARIOS = {
         "memo_mode": "bad_number", "approve_after": 12, "end": 420,
     },
     "unblock_early": {
-        "desc": "복구 확인 직후 사람이 차단을 풂 (폭주는 아직 계속) → 몇 초 뒤 새 사건으로 다시 탐지 → 첫 사건의 사실 표·메모는 그대로 남음",
+        "desc": "복구 확인 직후 사람이 대응을 풂 (폭주는 아직 계속) → 몇 초 뒤 새 사건으로 다시 탐지 → 첫 사건의 사실 표·메모는 그대로 남음",
         "attacks": [{"ip": CI, "start": 40, "duration": 120, "qps": 2400.0, "nx": 0.98}],
         "approve_after": 12, "max_approvals": 1, "unblock_on_recover": True, "end": 260,
     },
@@ -96,8 +98,15 @@ SCENARIOS = {
 }
 
 def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0, quiet: bool = False,
-                 no_ai: bool = False) -> Engine:
+                 no_ai: bool = False, block: bool = False, standby: bool = False) -> Engine:
     sc = SCENARIOS[name]
+    over = {}
+    if block:
+        over["RESPONSE"] = "BLOCK_SRC"
+    if standby:   # 가짜 예비 DNS를 붙임 (12-21 이중화 계획)
+        over["STANDBY_DNS"] = FAKE_STANDBY
+        over["PROTECTED_IPS"] = {**config.PROTECTED_IPS, FAKE_STANDBY: "예비 DNS"}
+    cfg = config.Override(**over) if over else config
     os.makedirs(out_dir, exist_ok=True)
     clock = SimClock(start=0.0, speed=speed)
     world = FakeWorld(clock, {"attacks": [dict(a) for a in sc["attacks"]] if not web else []})
@@ -109,8 +118,10 @@ def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0,
         if os.path.exists(p):
             os.remove(p)
     audit = Audit(db, rec, {"run_id": "sim-%s-%d" % (name, int(time.time())), "mode": "SIMULATION (가짜 숫자)",
-                            "scenario": name, "desc": sc["desc"], "ai": "off" if no_ai else "FakeAI(%s)" % ai.mode})
-    eng = Engine(clock, world, FakeBlocker(world), ai, audit, injector=FakeInjector(world))
+                            "scenario": name, "desc": sc["desc"], "ai": "off" if no_ai else "FakeAI(%s)" % ai.mode,
+                            "response": cfg.RESPONSE})
+    eng = Engine(clock, world, FakeBlocker(world), ai, audit, injector=FakeInjector(world), cfg=cfg,
+                 standby=FakeStandby(world) if standby else None)
 
     if web:
         from . import web as web_mod
@@ -158,7 +169,7 @@ def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0,
         print("-" * 78)
         for e in eng.audit.events:
             if e["kind"] in KIND_KO:
-                print("%7.1f초  %-12s %s" % (e["t"], KIND_KO[e["kind"]], describe(e)))
+                print("%7.1f초  %-12s %s" % (e["t"], kind_ko(e), describe(e)))
         print("마지막 상태: %s | 기록: %s" % (eng.snapshot()["state_ko"], rec))
     return eng
 
@@ -170,12 +181,15 @@ def main():
     ap.add_argument("--web", action="store_true", help="승인 화면을 띄우고 사람이 직접 '장애 발생'·'승인'을 누름")
     ap.add_argument("--speed", type=float, default=1.0, help="--web일 때 배속")
     ap.add_argument("--no-ai", action="store_true", help="AI 없이 (12-21부터 기본 운영 방식)")
+    ap.add_argument("--block", action="store_true", help="속도 제한(기본) 대신 완전 차단으로")
+    ap.add_argument("--standby", action="store_true", help="가짜 예비 DNS를 붙임 (주 DNS가 못 받은 사용자 쿼리가 넘어옴)")
     a = ap.parse_args()
     if a.web:
-        run_scenario("main" if a.scenario == "all" else a.scenario, a.out, web=True, speed=a.speed, no_ai=a.no_ai)
+        run_scenario("main" if a.scenario == "all" else a.scenario, a.out, web=True, speed=a.speed, no_ai=a.no_ai,
+                     block=a.block, standby=a.standby)
         return
     for name in (SCENARIOS if a.scenario == "all" else [a.scenario]):
-        run_scenario(name, a.out, no_ai=a.no_ai)
+        run_scenario(name, a.out, no_ai=a.no_ai, block=a.block, standby=a.standby)
 
 
 if __name__ == "__main__":

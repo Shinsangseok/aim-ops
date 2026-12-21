@@ -1,6 +1,7 @@
 """승인 화면 (Python 기본 http.server).
 
-- GET  /            화면
+- GET  /            승인 화면 (글자 위주)
+- GET  /ha          지도 화면 (12-21): 주 DNS·예비 DNS·출발지 사이로 쿼리가 움직이는 그림. 같은 상태와 버튼을 씀
 - GET  /api/state   지금 상태(JSON)
 - POST /api/<버튼>  approve / reject / unblock / close / inject / stop_inject
   버튼은 시작할 때 터미널에 찍힌 승인 코드와 운영자 이름이 있어야 동작한다.
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +18,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import config
 
 BUTTONS = {"approve", "reject", "unblock", "close", "inject", "stop_inject"}
+_BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # poc/dns-guard
+
+
+def ha_page():
+    """지도 화면 파일을 읽는다. 켤 때 한 번이 아니라 열 때마다 읽어서, 파일을 바꾸면 새로 고침만 하면 된다. 없으면 None."""
+    for rel in config.HA_PAGE_PATHS:
+        path = os.path.join(_BASE, rel)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                return f.read()
+    return None
 
 
 def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, banner: str = ""):
@@ -40,8 +53,14 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
             """화면은 1초마다 /api/state를 읽어 다시 그린다 (아래 PAGE의 refresh)."""
             if self.path == "/":
                 self._send(200, PAGE.replace("__BANNER__", banner).encode(), "text/html; charset=utf-8")
+            elif self.path.split("?")[0] == "/ha":
+                page = ha_page()
+                if page is None:
+                    return self._send(404, ("지도 화면 파일이 없습니다. docs/dns-security/demo-ha.html을 "
+                                            "poc/dns-guard/control/ha.html로 복사하세요.").encode(), "text/plain; charset=utf-8")
+                self._send(200, page, "text/html; charset=utf-8")
             elif self.path == "/api/state":
-                self._send(200, engine.snapshot())
+                self._send(200, {**engine.snapshot(), "banner": banner})   # banner: 숫자의 출처 (실제 / 시뮬레이션)
             else:
                 self._send(404, {"ok": False})
 
@@ -65,6 +84,7 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
     srv = ThreadingHTTPServer((host, port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print("승인 화면: http://%s:%d/   승인 코드: %s   (%s)" % (host, port, token, banner or "실제"))
+    print("지도 화면: http://%s:%d/ha  (같은 승인 코드)" % (host, port))
     return srv
 
 
@@ -103,7 +123,7 @@ input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6p
 .dh{display:inline-block;border-radius:6px;padding:2px 9px;font-size:13px;font-weight:600;margin-top:10px}
 .dt{margin-top:6px;padding:10px 14px;border-left:3px solid var(--acc);background:#f7f9fc;border-radius:0 8px 8px 0}
 </style></head><body>
-<header><b>dns-guard 관제</b><span class="tag">__BANNER__</span><span id="clock"></span></header>
+<header><b>dns-guard 관제</b><span class="tag">__BANNER__</span><a href="/ha" style="color:#aab2bd">지도 화면 →</a><span id="clock"></span></header>
 <div class="wrap">
 <div id="banner" class="n"><div id="headline">연결 중…</div><div id="sub"></div></div>
 <div id="steps"></div>
@@ -140,6 +160,7 @@ async function refresh(){
   let s;try{s=await (await fetch('/api/state')).json()}catch(e){$('headline').textContent='관제 프로그램에 연결 안 됨';$('banner').className='n';$('sub').textContent='lab-control에서 dnsguard가 켜져 있는지 확인';return}
   $('clock').textContent='켠 뒤 '+Math.round(s.now)+'초';
   const st=s.state,B=s.block,L=s.last||{},ai=s.ai?AI[s.ai.status]||s.ai.text:'';
+  const A=s.act_ko||'차단',LQ=B?B.limit_qps:s.limit_qps;   // 대응 이름(속도 제한/차단)과 제한 값. 12-21: 운영 시험은 속도 제한이 기본
   const rej=(s.safety||[]).find(r=>!r.ok);
   const pass=(s.checks||[]).filter(c=>c.ok).length;
   let cls='g',h='정상 — 이상 없음',sub='2초마다 DNS 숫자를 읽고 직접 조회해 보는 중',cur=0,fail=false,btn=[];
@@ -152,13 +173,13 @@ async function refresh(){
     // 탐지 순간 값은 폭주가 막 시작된 구간이 섞여 낮으므로, 옆 '쿼리 수' 칸과 같은 지금 값(최근 10초)을 쓴다
     const sq=(L.src_qps||{})[C&&C.ip];
     sub=(C?'출처 후보: '+C.ip+' ('+C.name+')'+(sq!=null?' · 이 주소의 쿼리 지금 초당 '+sq.toLocaleString()+'건':''):'출처 후보 없음')+
-        '\n조치안: 이 출발지만 5분 차단 (승인하면 실행)'+(rej?' · 안전 검사 탈락: '+rej.label+' — '+rej.reason.split(': ').pop():'')+(s.ai_on?' · '+(ai||'AI 확인 중…'):'');
-    if(s.quiet_sec!=null&&s.quiet_sec>=s.quiet_min){h='폭주가 '+s.quiet_sec+'초째 멈춤 — 차단하지 않아도 됨';sub='멈춘 서버를 막으면 정상 쿼리만 막혀서 승인은 잠금 · \'사건 종료\'를 누르면 조치 없이 끝남 (다시 폭주하면 새로 탐지)';btn=['close'];}}
-  if(st=='PENDING_EXTEND'){cls='o';h='폭주 계속 — 차단 연장 승인 대기';sub='막힌 쿼리가 계속 들어옴 · 연장은 5분씩, 처음 차단부터 최대 15분';cur=3;btn=['approve','reject','unblock'];}
-  if(st=='VERIFYING'){cls='b';h='차단 중 — 복구 확인 중 ('+pass+'/3)';sub='3가지를 10초 동안 유지해야 통과';cur=5;btn=['unblock'];}
-  if(st=='RECOVERED'){cls='g';h='복구 확인됨';sub=B?B.name+'('+B.ip+') 차단 유지 · 남은 '+mmss(B.left_sec):'';cur=6;btn=B?['unblock']:[];
-    if(B&&B.blocked_qps>=B.flood_qps)sub+='\n공격 계속 들어오는 중 (차단에 걸린 쿼리 초당 '+B.blocked_qps.toLocaleString()+'건) · 해제하면 다시 유입';
-    else if(B)sub+='\n공격 멈춤 (차단에 걸린 쿼리 초당 '+B.blocked_qps.toLocaleString()+'건, 평소 수준) · 해제 가능';}
+        '\n조치안: 이 출발지만 5분 '+A+(LQ?' — 초당 '+LQ+'건 넘는 쿼리만 버림':'')+' (승인하면 실행)'+(rej?' · 안전 검사 탈락: '+rej.label+' — '+rej.reason.split(': ').pop():'')+(s.ai_on?' · '+(ai||'AI 확인 중…'):'');
+    if(s.quiet_sec!=null&&s.quiet_sec>=s.quiet_min){h='폭주가 '+s.quiet_sec+'초째 멈춤 — 조치하지 않아도 됨';sub='멈춘 서버를 막으면 정상 쿼리만 막혀서 승인은 잠금 · \'사건 종료\'를 누르면 조치 없이 끝남 (다시 폭주하면 새로 탐지)';btn=['close'];}}
+  if(st=='PENDING_EXTEND'){cls='o';h='폭주 계속 — '+A+' 연장 승인 대기';sub=A+'에 걸린 쿼리가 계속 들어옴 · 연장은 5분씩, 처음 '+A+'부터 최대 15분';cur=3;btn=['approve','reject','unblock'];}
+  if(st=='VERIFYING'){cls='b';h=A+' 중 — 복구 확인 중 ('+pass+'/3)';sub='3가지를 10초 동안 유지해야 통과';cur=5;btn=['unblock'];}
+  if(st=='RECOVERED'){cls='g';h='복구 확인됨';sub=B?B.name+'('+B.ip+') '+A+' 유지 · 남은 '+mmss(B.left_sec):'';cur=6;btn=B?['unblock']:[];
+    if(B&&B.blocked_qps>=B.flood_qps)sub+='\n공격 계속 들어오는 중 ('+A+'에 걸린 쿼리 초당 '+B.blocked_qps.toLocaleString()+'건) · 해제하면 다시 유입';
+    else if(B)sub+='\n공격 멈춤 ('+A+'에 걸린 쿼리 초당 '+B.blocked_qps.toLocaleString()+'건, '+(LQ?'정상 쿼리는 그대로 통과':'평소 수준')+') · 해제 가능';}
   if(st=='NEEDS_OPERATOR'){cls='r';h='사람 판단 필요';sub=s.need_reason||'';fail=true;cur=s.checks?5:s.chosen?3:2;btn=B?['unblock','close']:['close'];}
   if(B&&st=='VERIFYING')sub+=' · 남은 '+mmss(B.left_sec);
   const M=s.memo;
@@ -171,21 +192,27 @@ async function refresh(){
       (s.ai_on?'<div class="dh '+ms[0]+'">인계 메모 초안 — '+esc(ms[1])+'</div>'+(M.text?'<div class="dt">'+esc(M.text)+'</div>':''):'')+'</div>';   // AI 끔: 사실 표만
   }else $('memo').innerHTML='';
   $('banner').className=cls;$('headline').textContent=h;$('sub').textContent=sub;
-  $('steps').innerHTML=STEPS.map((n,i)=>'<div class="step '+(i<cur?'done':i==cur?(fail?'fail':(st=='NORMAL'?'done':'now')):'')+'">'+n+'</div>').join('');
+  $('steps').innerHTML=STEPS.map(n=>n=='차단'?A:n).map((n,i)=>'<div class="step '+(i<cur?'done':i==cur?(fail?'fail':(st=='NORMAL'?'done':'now')):'')+'">'+n+'</div>').join('');
   const thr=s.threshold_qps;
   $('v1').textContent=L.qps==null?'-':L.qps.toLocaleString()+'/초';$('s1').textContent='베이스라인 '+(L.base_qps??'-')+' · 기준 '+thr;
   $('t1').className='tile'+(L.qps>=thr?' bad':'');   // 빨강: 탐지 기준(베이스라인×3, 최소 200) 이상
-  const nx=L.nx_ratio==null?null:Math.round(L.nx_ratio*100);$('v2').textContent=nx==null?'-':nx+'%';$('t2').className='tile'+(nx>=50?' bad':'');   // 빨강: config NX_RATIO_MIN 50%
-  const ex=(E.example_names||[]).slice(0,2);$('s2').textContent=ex.length&&st!='NORMAL'?'탐지 때 쿼리 예: '+ex.join(', '):'없는 도메인 응답 · 공격 의심 50% 이상';
+  // 속도 제한 중에는 통과한 초당 N건이 대부분 없는 도메인이라 비율이 높게 남는다 → 빨강 대신 주황, 복구 판단은 ②(초당 수)로 한다고 적음
+  const LIM=B&&LQ,nx=L.nx_ratio==null?null:Math.round(L.nx_ratio*100);$('v2').textContent=nx==null?'-':nx+'%';$('t2').className='tile'+(nx>=50?(LIM?' warn':' bad'):'');   // 빨강: config NX_RATIO_MIN 50%
+  const ex=(E.example_names||[]).slice(0,2);$('s2').textContent=LIM&&nx>=50?'속도 제한으로 통과한 쿼리(초당 '+LQ+'건까지)가 대부분 없는 도메인이라 높게 보임 · 복구 판단은 ②':
+    ex.length&&st!='NORMAL'?'탐지 때 쿼리 예: '+ex.join(', '):'없는 도메인 응답 · 공격 의심 50% 이상';
   const [ok,tot]=(L.probe_ok||'0/0').split('/').map(Number),ms=L.probe_ms;
   $('v3').innerHTML=(L.probe_ok||'-')+' <span style="font-size:22px">· '+(ms??'-')+'ms</span>';
   $('t3').className='tile'+(ok<tot||ms>100?' bad':ms>20?' warn':'');   // 빨강: 하나라도 실패 또는 100ms 초과(복구 기준) · 주황: 20ms 초과(느려지기 시작, [제안값])
-  // 차단 중에만: 막힌 쿼리(방화벽 문 앞)와 BIND에 도착한 쿼리(문 안)를 한 줄로 나눠 보인다. 타일 숫자만 보면 공격이 끝난 것처럼 보이기 때문
-  $('flow').innerHTML=B?'<div class="fb'+(B.blocked_qps>=B.flood_qps?' hot':'')+'">'+esc(B.name)+'('+esc(B.ip)+')가 보낸 쿼리<b>초당 '+B.blocked_qps.toLocaleString()+'건</b></div><div class="fa">→</div>'+
-    '<div class="fb wall">🧱 방화벽<b>전부 차단</b></div><div class="fa">→</div>'+
-    '<div class="fb">BIND에 도착한 쿼리<b>초당 '+(L.qps==null?'-':L.qps.toLocaleString())+'건</b><span class="mute" style="font-size:12px">차단 안 된 다른 출발지</span></div>':'';
+  // 대응 중에만: 막힌 쿼리(방화벽 문 앞)와 BIND에 도착한 쿼리(문 안)를 한 줄로 나눠 보인다. 타일 숫자만 보면 공격이 끝난 것처럼 보이기 때문
+  // 속도 제한이면 그 출발지 쿼리 중 초당 N건은 통과한다: 보낸 양 = 막힌 양 + BIND 쿼리 기록에서 센 그 주소의 양
+  const PQ=B?((L.src_qps||{})[B.ip]||0):0;
+  $('flow').innerHTML=B?'<div class="fb'+(B.blocked_qps>=B.flood_qps?' hot':'')+'">'+esc(B.name)+'('+esc(B.ip)+')가 보낸 쿼리<b>초당 '+(B.blocked_qps+(LQ?PQ:0)).toLocaleString()+'건</b></div><div class="fa">→</div>'+
+    (LQ?'<div class="fb wall">🚦 방화벽<b>초당 '+LQ+'건까지만 통과</b><span class="mute" style="font-size:12px">넘는 '+B.blocked_qps.toLocaleString()+'건 버림</span></div>'
+       :'<div class="fb wall">🧱 방화벽<b>전부 차단</b></div>')+'<div class="fa">→</div>'+
+    '<div class="fb">BIND에 도착한 쿼리<b>초당 '+(L.qps==null?'-':L.qps.toLocaleString())+'건</b><span class="mute" style="font-size:12px">'+
+    (LQ?esc(B.name)+' 쿼리 '+PQ.toLocaleString()+'건 포함':'차단 안 된 다른 출발지')+'</span></div>':'';
   $('checks').innerHTML=(st=='NORMAL'?[]:(s.checks||[])).map(c=>'<div class="c '+(c.ok?'g':'r')+'">'+(c.ok?'✔ ':'✖ ')+'①②③'[c.id-1]+' '+esc(c.name)+'</div>').join('');
-  $('buttons').innerHTML=btn.map(b=>'<button class="'+BTN[b][1]+'" onclick="act(\''+b+'\')">'+BTN[b][0]+'</button>').join('');
+  $('buttons').innerHTML=btn.map(b=>'<button class="'+BTN[b][1]+'" onclick="act(\''+b+'\')">'+(b=='unblock'?A+' 해제':BTN[b][0])+'</button>').join('');
   $('log').innerHTML=s.events.filter(e=>e.kind!='상태').slice(-6).reverse().map(e=>'<div>'+Math.round(e.t)+'초 · <b>'+esc(e.kind)+'</b>'+(e.actor!='system'?' ('+esc(e.actor)+')':'')+'</div>').join('')||'<div>없음</div>';
 }
 refresh();setInterval(refresh,1000);

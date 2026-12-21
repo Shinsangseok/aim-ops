@@ -3,12 +3,16 @@
 
 설치: /usr/local/sbin/dnsguard-cmd (root:root, 0755)
 허용 명령 (그 밖은 모두 거부하고 기록):
-  block <IP> <초>     차단 목록에 올림. IP는 실험망(10.10.10.0/24) 안, 보호 주소 아님, 초는 1~900
-  unblock <IP>        목록에서 뺌
-  list                목록과 남은 초 (JSON)
-  hits                차단으로 떨어진 쿼리 수 누적 (JSON)
+  block <IP> <초>          차단 목록에 올림. IP는 실험망(10.10.10.0/24) 안, 보호 주소 아님, 초는 1~900
+  limit <IP> <초> <초당>    속도 제한 목록에 올림 (12-21 추가). 그 주소의 쿼리를 초당 N건까지만 받고 넘는 것만 버림.
+                           N은 1~200. 제한 규칙은 목록 전체가 나눠 씀 (관제는 한 번에 한 주소만 제한)
+  unblock <IP>             차단·속도 제한 목록 둘 다에서 뺌
+  list                     두 목록의 주소와 남은 초 (JSON)
+  hits                     차단·속도 제한으로 떨어진 쿼리 수 누적 (JSON)
   sources <초>        최근 N초 쿼리 기록(querylog)을 출발지별로 셈 + 가장 많이 보낸 출발지가 물은 도메인 5개 (JSON)
 12-20 실험 VM에서 nft 출력 형식과 BIND 쿼리 기록 형식 확인 (실행 5번).
+12-21 limit: nftables 1.0.9(Ubuntu 시험 컨테이너)에서 초당 약 470건을 보내 약 50건만 통과, 초당 20건은 전부 통과 확인.
+      Rocky 실험 VM에서는 아직 [미검증].
 """
 import ipaddress
 import json
@@ -22,6 +26,7 @@ from datetime import datetime
 LAB_NET = ipaddress.ip_network("10.10.10.0/24")
 PROTECTED = {"10.10.10.1", "10.10.10.10", "10.10.10.30"}   # 게이트웨이, 실험 DNS 자신, 관제 VM
 MAX_TTL = 900
+MAX_LIMIT_QPS = 200        # 탐지 기준(초당 200건)보다 크게 열면 제한 의미가 없음
 QUERY_LOG = "/var/named/data/query.log"
 TAIL_BYTES = 12 * 1024 * 1024
 AUDIT = "/var/log/dnsguard-cmd.log"
@@ -73,27 +78,62 @@ def cmd_block(ip, ttl):
     print(json.dumps({"ok": True}))
 
 
+def current_limit():
+    """ratelimit 사슬에 걸린 지금 제한 값(초당). 규칙이 없으면 None."""
+    r = nft("-j", "list", "chain", "inet", "dnsguard", "ratelimit")
+    for item in json.loads(r.stdout or "{}").get("nftables", []):
+        for ex in item.get("rule", {}).get("expr", []) or []:
+            if "limit" in ex:
+                return int(ex["limit"].get("rate", 0))
+    return None
+
+
+def cmd_limit(ip, ttl, qps):
+    ip = lab_ip(ip)
+    if not ttl.isdigit() or not 1 <= int(ttl) <= MAX_TTL:
+        fail("기한은 1~%d초" % MAX_TTL)
+    if not qps.isdigit() or not 1 <= int(qps) <= MAX_LIMIT_QPS:
+        fail("제한 값은 초당 1~%d건" % MAX_LIMIT_QPS)
+    q = int(qps)
+    if current_limit() != q:
+        # 값이 바뀔 때만 규칙을 새로 씀 (그때 떨어진 수 누적이 0부터 다시 시작함 → 관제는 음수를 0으로 봄)
+        nft("flush", "chain", "inet", "dnsguard", "ratelimit")
+        for proto in ("udp", "tcp"):
+            r = nft("add", "rule", "inet", "dnsguard", "ratelimit", proto, "dport", "53",
+                    "limit", "rate", "over", "%d/second" % q, "burst", "%d" % q, "packets", "counter", "drop")
+            if r.returncode != 0:
+                fail("nft 실패: " + r.stderr.strip()[:200])
+    nft("delete", "element", "inet", "dnsguard", "limitlist", "{ %s }" % ip)    # 연장: 지우고 새 기한으로
+    r = nft("add", "element", "inet", "dnsguard", "limitlist", "{ %s timeout %ss }" % (ip, ttl))
+    if r.returncode != 0:
+        fail("nft 실패: " + r.stderr.strip()[:200])
+    log("LIMIT %s %ss %d/s" % (ip, ttl, q))
+    print(json.dumps({"ok": True}))
+
+
 def cmd_unblock(ip):
     ip = lab_ip(ip)
-    r = nft("delete", "element", "inet", "dnsguard", "blocklist", "{ %s }" % ip)
-    log("UNBLOCK %s rc=%d" % (ip, r.returncode))
-    print(json.dumps({"ok": r.returncode == 0}))
+    rcs = [nft("delete", "element", "inet", "dnsguard", name, "{ %s }" % ip).returncode
+           for name in ("blocklist", "limitlist")]
+    log("UNBLOCK %s rc=%s" % (ip, rcs))
+    print(json.dumps({"ok": 0 in rcs}))
 
 
 def cmd_list():
-    r = nft("-j", "list", "set", "inet", "dnsguard", "blocklist")
     out = {}
-    for item in json.loads(r.stdout or "{}").get("nftables", []):
-        for e in item.get("set", {}).get("elem", []) or []:
-            if isinstance(e, dict) and "elem" in e:
-                out[str(e["elem"]["val"])] = int(e["elem"].get("expires", 0))
-            else:
-                out[str(e)] = 0
+    for name in ("blocklist", "limitlist"):
+        r = nft("-j", "list", "set", "inet", "dnsguard", name)
+        for item in json.loads(r.stdout or "{}").get("nftables", []):
+            for e in item.get("set", {}).get("elem", []) or []:
+                if isinstance(e, dict) and "elem" in e:
+                    out[str(e["elem"]["val"])] = int(e["elem"].get("expires", 0))
+                else:
+                    out[str(e)] = 0
     print(json.dumps(out))
 
 
 def cmd_hits():
-    r = nft("-j", "list", "chain", "inet", "dnsguard", "input")
+    r = nft("-j", "list", "table", "inet", "dnsguard")      # 차단 규칙 + 속도 제한 규칙의 카운터 합
     packets = 0
     for item in json.loads(r.stdout or "{}").get("nftables", []):
         for ex in item.get("rule", {}).get("expr", []) or []:
@@ -147,7 +187,7 @@ def main():
     if not words:
         fail("명령 없음")
     cmd, args = words[0], words[1:]
-    table = {"block": (cmd_block, 2), "unblock": (cmd_unblock, 1), "list": (cmd_list, 0),
+    table = {"block": (cmd_block, 2), "limit": (cmd_limit, 3), "unblock": (cmd_unblock, 1), "list": (cmd_list, 0),
              "hits": (cmd_hits, 0), "sources": (cmd_sources, 1)}
     if cmd not in table or len(args) != table[cmd][1]:
         fail("허용되지 않은 명령: %r" % " ".join(words)[:100])

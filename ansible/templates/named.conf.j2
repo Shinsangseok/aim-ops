@@ -31,6 +31,13 @@ options {
     {{ line }}
 {% endfor %}
 };
+{% if dns_stats_allow | default([]) %}
+
+// 통계 읽기 (관제 프로그램이 "받은 쿼리 수"를 읽는 곳). dns_stats_allow를 적은 서버에만 생긴다 (예비 DNS, 12-21)
+statistics-channels {
+    inet {{ dns_listen_ip }} port {{ dns_stats_port | default(8053) }} allow { {{ dns_stats_allow | join('; ') }}; };
+};
+{% endif %}
 
 zone "{{ dns_zone }}" IN {
     type primary;

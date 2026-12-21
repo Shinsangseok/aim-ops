@@ -7,6 +7,7 @@ from . import config
 ACTIONS = {
     "LIMIT_ALL": "모든 출발지의 쿼리 제한",
     "BLOCK_SRC": "출발지 하나만 기한 차단",
+    "LIMIT_SRC": "출발지 하나만 기한 속도 제한",
     "WATCH": "지켜보기 (조치 없음)",
 }
 
@@ -17,24 +18,29 @@ def share_pct(share: float) -> int:
     return 99 if p >= 100 and share < 1 else p
 
 
-def analyze(stats: dict, base_qps: float, base_nx: float, cands: list, names: list) -> dict:
+def analyze(stats: dict, base_qps: float, base_nx: float, cands: list, names: list, cfg=config) -> dict:
     """규칙 판단 + 대응안(순위). 결과는 화면·AI 교차 확인·감사 로그에 그대로 쓴다."""
     src1 = cands[0] if cands else None
-    concentrated = bool(src1 and src1["share"] >= config.SOURCE_SHARE_MIN)
+    concentrated = bool(src1 and src1["share"] >= cfg.SOURCE_SHARE_MIN)
 
-    if stats["nx_ratio"] >= config.NX_RATIO_MIN:
+    if stats["nx_ratio"] >= cfg.NX_RATIO_MIN:
         attack = "RANDOM_SUBDOMAIN"
         attack_ko = "랜덤 서브도메인 공격 의심"   # 없는 도메인을 마구 물어 DNS를 지치게 함 (Water Torture)
     else:
         attack = "VOLUME"
         attack_ko = "대량 쿼리 공격 의심"        # 있는 도메인이라도 양으로 밀어붙임
 
-    proposals = [{"rank": 1, "action": "LIMIT_ALL", "target": "ALL", "ttl": config.BLOCK_TTL_SEC,
+    proposals = [{"rank": 1, "action": "LIMIT_ALL", "target": "ALL", "ttl": cfg.BLOCK_TTL_SEC,
                   "label": ACTIONS["LIMIT_ALL"]}]
     if concentrated:
-        proposals.append({"rank": 2, "action": "BLOCK_SRC", "target": src1["id"], "ip": src1["ip"],
-                          "ttl": config.BLOCK_TTL_SEC,
-                          "label": "%s(%s)만 %d분 차단" % (src1["id"], src1["name"], config.BLOCK_TTL_SEC // 60)})
+        mins = cfg.BLOCK_TTL_SEC // 60
+        if cfg.RESPONSE == "LIMIT_SRC":
+            label = "%s(%s)만 %d분 속도 제한 (초당 %d건 넘는 쿼리만 버림)" % (src1["id"], src1["name"], mins, cfg.LIMIT_QPS)
+        else:
+            label = "%s(%s)만 %d분 차단" % (src1["id"], src1["name"], mins)
+        proposals.append({"rank": 2, "action": cfg.RESPONSE, "target": src1["id"], "ip": src1["ip"],
+                          "ttl": cfg.BLOCK_TTL_SEC, "limit_qps": cfg.LIMIT_QPS if cfg.RESPONSE == "LIMIT_SRC" else None,
+                          "label": label})
     proposals.append({"rank": len(proposals) + 1, "action": "WATCH", "target": None, "ttl": 0,
                       "label": ACTIONS["WATCH"]})
 

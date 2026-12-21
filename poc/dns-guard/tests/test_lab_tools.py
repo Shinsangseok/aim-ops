@@ -51,6 +51,14 @@ class LabCmdTest(unittest.TestCase):
         self.assertIn("기한", self.deny("block", "10.10.10.20", "901"))
         self.assertIn("기한", self.deny("block", "10.10.10.20", "5;reboot"))
         self.assertIn("형식", self.deny("unblock", "10.10.10.20;id"))
+        # 속도 제한도 같은 잠금 + 제한 값 범위
+        self.assertIn("허용되지", self.deny("limit", "10.10.10.20", "300"))   # 인자 수
+        self.assertIn("실험망 밖", self.deny("limit", "10.10.2.12", "300", "50"))
+        self.assertIn("보호", self.deny("limit", "10.10.10.10", "300", "50"))
+        self.assertIn("기한", self.deny("limit", "10.10.10.20", "901", "50"))
+        self.assertIn("초당", self.deny("limit", "10.10.10.20", "300", "0"))
+        self.assertIn("초당", self.deny("limit", "10.10.10.20", "300", "999"))
+        self.assertIn("초당", self.deny("limit", "10.10.10.20", "300", "50;id"))
 
     def test_sources_parse(self):
         now = datetime.now()
@@ -111,3 +119,15 @@ class FloodAndDnsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HaPageTest(unittest.TestCase):
+    """지도 화면(/ha): 파일을 찾고, 관제 연결 부분이 들어 있는지."""
+
+    def test_ha_page_is_found_and_has_live_source(self):
+        from control import web
+        page = web.ha_page()
+        self.assertIsNotNone(page)
+        text = page.decode("utf-8")
+        self.assertIn("LiveSource", text)
+        self.assertIn("/api/state", text)

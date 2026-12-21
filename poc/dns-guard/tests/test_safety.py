@@ -15,6 +15,13 @@ class SafetyTest(unittest.TestCase):
     def test_block_infected_passes(self):
         self.assertTrue(safety.check(prop(), CANDS)["ok"])
 
+    def test_limit_src_value_checked(self):
+        self.assertTrue(safety.check(prop(action="LIMIT_SRC", limit_qps=50), CANDS)["ok"])
+        for bad in (0, config.QPS_MIN + 1, "50", None):
+            r = safety.check(prop(action="LIMIT_SRC", limit_qps=bad), CANDS)
+            self.assertFalse(r["ok"], bad)
+            self.assertIn("제한 값", r["reason"])
+
     def test_limit_all_rejected(self):
         r = safety.check({"action": "LIMIT_ALL", "target": "ALL", "ttl": 300}, CANDS)
         self.assertFalse(r["ok"])

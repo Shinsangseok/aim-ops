@@ -10,7 +10,7 @@ from . import config
 from .analyzer import share_pct
 
 # 자동으로 제안해 사람 승인까지 갈 수 있는 조치. 그 밖은 모두 거부.
-ALLOWED_ACTIONS = {"BLOCK_SRC"}
+ALLOWED_ACTIONS = {"BLOCK_SRC", "LIMIT_SRC"}   # 출발지 하나, 기한 있음. 완전 차단 또는 속도 제한
 
 
 def check(proposal: dict, cands: list, cfg=config) -> dict:
@@ -27,7 +27,7 @@ def check(proposal: dict, cands: list, cfg=config) -> dict:
         return _result(checks)
 
     if not add("조치 종류", action in ALLOWED_ACTIONS,
-               "출발지 하나·기한 있는 차단만 허용" if action in ALLOWED_ACTIONS
+               "출발지 하나·기한 있는 차단/속도 제한만 허용" if action in ALLOWED_ACTIONS
                else "영향 범위가 전체(팀원 VPN·서버 모두)" if action == "LIMIT_ALL"
                else "정해진 목록에 없는 조치"):
         return _result(checks)
@@ -56,6 +56,12 @@ def check(proposal: dict, cands: list, cfg=config) -> dict:
 
     if not add("실험망 안", addr in cfg.LAB_NET, "%s ∈ %s" % (ip, cfg.LAB_NET)):
         return _result(checks)
+
+    if action == "LIMIT_SRC":
+        q = proposal.get("limit_qps")
+        if not add("제한 값", isinstance(q, int) and 1 <= q <= cfg.QPS_MIN,
+                   "초당 %s건 (1~%d)" % (q, cfg.QPS_MIN)):   # 탐지 기준보다 크면 제한이 의미 없음
+            return _result(checks)
 
     ttl = int(proposal.get("ttl", 0))
     add("기한 있음", 0 < ttl <= cfg.MAX_BLOCK_TTL_SEC, "%d초 (최대 %d초)" % (ttl, cfg.MAX_BLOCK_TTL_SEC))

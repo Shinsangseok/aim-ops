@@ -42,6 +42,7 @@ class FakeWorld:
         })
         self.attacks = scenario.get("attacks", [])  # [{"ip", "start", "duration", "qps", "nx"}]
         self.blocked = {}        # ip -> 만료 시각
+        self.limited = {}        # ip -> (만료 시각, 초당 허용 쿼리 수)  속도 제한
         self.dropped = 0.0       # 차단으로 떨어진 쿼리 누적 (nft 카운터 역할)
         self.queries = 0.0
         self.nx = 0.0
@@ -59,13 +60,19 @@ class FakeWorld:
                 rates[a["ip"]] = [total, (q0 * nx0 + a["qps"] * a["nx"]) / total]
         return rates
 
+    def limit_of(self, ip: str, t: float):
+        """그 주소가 시각 t에 속도 제한 중이면 초당 허용 수, 아니면 None."""
+        v = self.limited.get(ip)
+        return v[1] if v is not None and t < v[0] else None
+
     def is_blocked(self, ip: str, t: float) -> bool:
         """그 주소가 시각 t에 차단 목록에 있는지."""
         exp = self.blocked.get(ip)
         return exp is not None and t < exp
 
     def _advance(self) -> None:
-        """지난번부터 지금까지 1초씩 쿼리를 쌓는다. 차단된 출발지의 쿼리는 BIND에 닿지 않고 떨어진 수로만 센다."""
+        """지난번부터 지금까지 1초씩 쿼리를 쌓는다. 차단된 출발지의 쿼리는 BIND에 닿지 않고 떨어진 수로만 센다.
+        속도 제한 중인 출발지는 초당 허용 수까지만 BIND에 닿고, 넘는 것은 떨어진 수로 센다."""
         now = self.clock.now()
         t = self.last_t
         while t < now:
@@ -76,6 +83,10 @@ class FakeWorld:
                 if self.is_blocked(ip, t):
                     self.dropped += n
                     continue
+                lim = self.limit_of(ip, t)
+                if lim is not None and n > lim * dt:
+                    self.dropped += n - lim * dt
+                    n = lim * dt
                 counts[ip] = n
                 self.queries += n
                 self.nx += n * nxr
@@ -88,7 +99,13 @@ class FakeWorld:
     def load(self) -> float:
         """지금 실험 DNS에 도착하는 초당 쿼리 수 (차단된 것은 빠짐)."""
         t = self.clock.now()
-        return sum(q for ip, (q, _) in self._rates(t).items() if not self.is_blocked(ip, t))
+        total = 0.0
+        for ip, (q, _) in self._rates(t).items():
+            if self.is_blocked(ip, t):
+                continue
+            lim = self.limit_of(ip, t)
+            total += q if lim is None else min(q, lim)
+        return total
 
     # ---- Source 모양 ----
     def counters(self) -> dict:
@@ -132,20 +149,61 @@ class FakeWorld:
         return results
 
 
+class FakeStandby:
+    """가짜 예비 DNS (시뮬레이터·시험용). 주 DNS가 답하지 못한 VPN 사용자 쿼리가 이쪽으로 넘어온다고 가정한다.
+    숫자는 모두 가짜다. down=True면 예비 DNS도 답하지 않는 경우."""
+
+    USER_IP = "10.10.1.77"   # VPN 사용자들 (server-vpn NAT 주소)
+
+    def __init__(self, world: FakeWorld, down: bool = False):
+        self.world, self.down = world, down
+        self.sent = 0            # 관제가 보낸 확인 조회 누적
+        self.failover = 0.0      # 주 DNS가 못 받아 넘어온 사용자 쿼리 누적
+        self.last_t = world.clock.now()
+
+    def _advance(self) -> None:
+        now = self.world.clock.now()
+        load = self.world.load()
+        miss = 0.0 if load <= self.world.capacity else 1.0 - self.world.capacity / load   # 주 DNS가 답하지 못한 비율
+        user_qps = self.world._rates(now).get(self.USER_IP, [0.0, 0.0])[0]
+        self.failover += user_qps * miss * max(0.0, now - self.last_t)
+        self.last_t = now
+
+    def counters(self):
+        """예비 DNS가 받은 쿼리 누적 (관제의 확인 조회 포함)."""
+        if self.down:
+            raise RuntimeError("예비 DNS 통계 응답 없음 (가짜)")
+        self._advance()
+        return {"queries": int(self.failover) + self.sent}
+
+    def probe(self, names) -> list:
+        self._advance()
+        self.sent += len(names)
+        if self.down:
+            return [{"name": n, "ok": False, "ms": 1000.0} for n in names]
+        return [{"name": n, "ok": True, "ms": 3.0 + self.world.rng.uniform(0, 2)} for n in names]
+
+
 class FakeBlocker:
     """가짜 차단기. 실제로는 실험 DNS의 nftables 차단 목록 (lab-dns/dnsguard-cmd)."""
 
     def __init__(self, world: FakeWorld):
         self.world = world
 
-    def block(self, ip: str, ttl: int) -> dict:
+    def block(self, ip: str, ttl: int, limit_qps=None) -> dict:
+        """limit_qps가 있으면 속도 제한, 없으면 완전 차단."""
         self.world._advance()
-        self.world.blocked[ip] = self.world.clock.now() + ttl
+        exp = self.world.clock.now() + ttl
+        if limit_qps is None:
+            self.world.blocked[ip] = exp
+        else:
+            self.world.limited[ip] = (exp, float(limit_qps))
         return {"ok": True, "ip": ip, "ttl": ttl}
 
     def unblock(self, ip: str) -> dict:
         self.world._advance()
         self.world.blocked.pop(ip, None)
+        self.world.limited.pop(ip, None)
         return {"ok": True, "ip": ip}
 
     def hits(self) -> int:
@@ -155,7 +213,9 @@ class FakeBlocker:
 
     def listed(self) -> dict:
         now = self.world.clock.now()
-        return {ip: int(exp - now) for ip, exp in self.world.blocked.items() if exp > now}
+        out = {ip: int(exp - now) for ip, exp in self.world.blocked.items() if exp > now}
+        out.update({ip: int(exp - now) for ip, (exp, _) in self.world.limited.items() if exp > now})
+        return out
 
 
 class FakeInjector:
@@ -241,14 +301,39 @@ class DnsProber:
         return res
 
 
+class StandbySource:
+    """예비 DNS를 보기만 한다 (12-21 이중화 계획). 설정·방화벽은 건드리지 않는다.  [실제 서버에서는 미검증]
+    - probe: 내부 도메인을 예비 DNS에 직접 조회 (주 DNS와 같은 확인)
+    - counters: BIND 통계가 열려 있으면 받은 쿼리 누적. 관제가 보낸 확인 조회 수(sent)는 engine이 빼고 본다"""
+
+    def __init__(self, server: str, stats_url: str = None):
+        self.server = server
+        self.stats_url = stats_url or "http://%s:%d/json/v1/server" % (server, config.STANDBY_STATS_PORT)
+        self.prober = DnsProber(server)
+        self.sent = 0
+
+    def counters(self) -> dict:
+        with urllib.request.urlopen(self.stats_url, timeout=2) as resp:
+            ns = json.load(resp).get("nsstats", {})
+        return {"queries": int(ns.get("Requestv4", 0)) + int(ns.get("Requestv6", 0))}
+
+    def probe(self, names) -> list:
+        self.sent += len(names)
+        return self.prober.probe(names)
+
+
 class SshBlocker:
     """실험 DNS의 차단 목록을 바꾼다. 명령 형식은 프로그램이 고정해서 만든다 (AI는 관여 안 함).
     실험 DNS 쪽 dnsguard-cmd가 주소·기한·보호 주소를 한 번 더 검사한다 (이중 확인)."""
 
-    def block(self, ip: str, ttl: int) -> dict:
+    def block(self, ip: str, ttl: int, limit_qps=None) -> dict:
+        """limit_qps가 있으면 속도 제한(limit), 없으면 완전 차단(block)."""
         if not _is_ipv4(ip):
             raise ValueError("주소 형식이 아님")
-        _ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "block %s %d" % (ip, int(ttl)))
+        if limit_qps is None:
+            _ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "block %s %d" % (ip, int(ttl)))
+        else:
+            _ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "limit %s %d %d" % (ip, int(ttl), int(limit_qps)))
         return {"ok": True, "ip": ip, "ttl": ttl}
 
     def unblock(self, ip: str) -> dict:
