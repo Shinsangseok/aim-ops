@@ -4,7 +4,7 @@
 | 키 | 개인키 위치 | 공개키 위치 | 용도 |
 |---|---|---|---|
 | goodee-mlops.pem | 사용자 PC | 모든 서버 | 사람이 PC에서 직접 ssh |
-| aim-ansible | server-dns `~/.ssh/aim-ansible` | server-ci / server-vpn / server-lb `authorized_keys` | server-dns가 Ansible 실행 |
+| aim-ansible | server-dns `~/.ssh/aim-ansible` | server-ci / server-vpn / server-lb / server-dns-b `authorized_keys` | server-dns가 Ansible 실행 |
 
 - aim-ansible 공개키는 비트워든 "aim-ansible 공개키 (server-dns)"에 보관.
 - 공개키는 유출돼도 위험 없음. 개인키는 server-dns 밖으로 꺼내지 않음.
@@ -26,6 +26,7 @@ from="10.10.2.16" ssh-ed25519 AAAA... ansible@server-dns
 | server-lb | 적용 | `~/.ssh/authorized_keys.bak-20261217` |
 | server-ci | 적용 | 같음 |
 | server-vpn | 적용 | 같음 |
+| server-dns-b (12-21) | 처음부터 `from` 제한을 붙여 등록 | `~/.ssh/authorized_keys.bak-20261221` |
 
 ## 새 서버 추가 절차
 1. 비트워든에서 공개키 복사.

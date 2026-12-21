@@ -73,6 +73,8 @@ VPN 사용자   → (내부 DNS) aimw.duckdns.org = VIP 10.10.1.200 → Active N
 
 ## 7. 내부 DNS(server-dns) 이중화는 보류 [추가 12-21]
 
+> **[갱신 12-21 밤]** 보류를 풀고 예비 DNS(server-dns-b, 새 VM)를 실증으로 당겼다. 이유와 위치는 `docs/dns-security/plan-ha.md` 2-4. 아래는 낮의 기록으로 남긴다.
+>
 > 결정(12-21): 지금은 내부 DNS를 이중화하지 않고, 공개 입구(server-lb)를 먼저 이중화했다. 시간이 부족해 근거만 남기고 구축은 나중에 한다.
 
 ### 보류 근거
