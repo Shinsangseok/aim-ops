@@ -60,7 +60,8 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
                                             "poc/dns-guard/control/ha.html로 복사하세요.").encode(), "text/plain; charset=utf-8")
                 self._send(200, page, "text/html; charset=utf-8")
             elif self.path == "/api/state":
-                self._send(200, {**engine.snapshot(), "banner": banner})   # banner: 숫자의 출처 (실제 / 시뮬레이션)
+                # approve_code: 발표 편의로 승인 코드를 화면에 자동 입력(내부 VPN 전용 화면). 콘솔 접근 확인이라는 뜻은 그만큼 약해진다.
+                self._send(200, {**engine.snapshot(), "banner": banner, "approve_code": token})
             else:
                 self._send(404, {"ok": False})
 
@@ -159,6 +160,8 @@ function mmss(n){return Math.floor(n/60)+'분 '+(n%60)+'초'}
 async function refresh(){
   let s;try{s=await (await fetch('/api/state')).json()}catch(e){$('headline').textContent='관제 프로그램에 연결 안 됨';$('banner').className='n';$('sub').textContent='lab-control에서 dnsguard가 켜져 있는지 확인';return}
   $('clock').textContent='켠 뒤 '+Math.round(s.now)+'초';
+  if(s.approve_code){const c=$('code');if(c.value!==s.approve_code)c.value=s.approve_code;c.readOnly=true;}
+
   const st=s.state,B=s.block,L=s.last||{},ai=s.ai?AI[s.ai.status]||s.ai.text:'';
   const A=s.act_ko||'차단',LQ=B?B.limit_qps:s.limit_qps;   // 대응 이름(속도 제한/차단)과 제한 값. 12-21: 운영 시험은 속도 제한이 기본
   const rej=(s.safety||[]).find(r=>!r.ok);

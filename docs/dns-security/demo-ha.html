@@ -601,6 +601,7 @@ const LiveSource = {
   inject(){ this.act("inject"); }, approve(){ this.act("approve"); }, reset(){},
   apply(s){
     this.s = s;
+    if (s.approve_code){ const c = $("code"); if (c.value !== s.approve_code) c.value = s.approve_code; c.readOnly = true; }  // 발표 편의: 승인 코드 자동 입력
     const L = s.last || {}, B = s.block, SB = s.standby, st = s.state, A = s.act_ko || "속도 제한";
     const P = s.probes || [], tot = P.length || 6, ha = !!SB;
     const pOk = P.length ? P.filter(p=>p.ok).length : tot;

@@ -138,6 +138,7 @@
           [Service]
           WorkingDirectory={{ dnsguard_dir }}
           Environment=DNSGUARD_SITE={{ dnsguard_etc }}/site.json
+          Environment=PYTHONUNBUFFERED=1
           ExecStart=/usr/bin/python3 -m control.main --no-ai --standby {{ dnsguard_standby }}
           Restart=on-failure
           RestartSec=3
