@@ -81,3 +81,11 @@
 - 추가: `dns.yml` 끝에 두 서버 목록 번호 자동 비교(`group_vars/dns.yml`의 `dns_servers`). 다르면 실행이 멈춤
 - 되돌리기: `inventory-all.ini`와 `dns_servers`에서 server-dns-b 줄 삭제 → VM 삭제 → `sg-dns`의 22번 규칙 삭제. 주 DNS는 바뀐 것이 없어 되돌릴 것이 없음
 - 남은 것: VPN을 켠 PC에서 예비 조회, 관제를 운영 주소로 연결, 공격·전환 시험
+- 확인 추가: `dns.yml`을 두 서버에 실행해 자동 비교 "같음" 통과, 두 서버 `changed=0`. VPN을 켠 PC에서 예비 DNS에 물어 `gitea.aim.internal` → 10.10.2.12
+
+## 밤: 관제 서버 server-monitor 준비 (12-21) [추가]
+- 관제는 운영 쪽에 두기로 함(실험 관제 VM은 공격 역할 서버와 같은 대역이라 쓰지 않음). 새 VM server-monitor `10.10.2.60`, kr-pub-a, App-private, 보안 그룹 `sg-monitor`(새로 만듦)
+- 공격 질문은 실제 server-ci가 아니라 lab-ci(10.10.10.20)에서. 속도 제한 처리기는 실험망 주소만 받음
+- 준비한 것: `ansible/monitor.yml`, `monitor-remove.yml`, `named.conf.j2`에 질문 기록(값을 준 서버만), 관제의 장소 파일
+- 시험 컨테이너에서: 설치 → 미리 보기 → 적용 → 다시 실행(바뀐 것 없음) → 되돌리기 통과, 자동 시험 64개 통과
+- **서버 적용은 아직.** 순서와 되돌리기는 [dns-security/plan-ha.md](dns-security/plan-ha.md) 7-4

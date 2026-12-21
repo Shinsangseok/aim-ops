@@ -4,7 +4,7 @@
 | 키 | 개인키 위치 | 공개키 위치 | 용도 |
 |---|---|---|---|
 | goodee-mlops.pem | 사용자 PC | 모든 서버 | 사람이 PC에서 직접 ssh |
-| aim-ansible | server-dns `~/.ssh/aim-ansible` | server-ci / server-vpn / server-lb / server-dns-b `authorized_keys` | server-dns가 Ansible 실행 |
+| aim-ansible | server-dns `~/.ssh/aim-ansible` | server-ci / server-vpn / server-lb / server-dns-b / server-monitor `authorized_keys` | server-dns가 Ansible 실행 |
 
 - aim-ansible 공개키는 비트워든 "aim-ansible 공개키 (server-dns)"에 보관.
 - 공개키는 유출돼도 위험 없음. 개인키는 server-dns 밖으로 꺼내지 않음.
@@ -27,6 +27,7 @@ from="10.10.2.16" ssh-ed25519 AAAA... ansible@server-dns
 | server-ci | 적용 | 같음 |
 | server-vpn | 적용 | 같음 |
 | server-dns-b (12-21) | 처음부터 `from` 제한을 붙여 등록 | `~/.ssh/authorized_keys.bak-20261221` |
+| server-monitor (12-21) | 처음부터 `from` 제한을 붙여 등록 | 같음 |
 
 ## 새 서버 추가 절차
 1. 비트워든에서 공개키 복사.
@@ -40,3 +41,12 @@ from="10.10.2.16" ssh-ed25519 AAAA... ansible@server-dns
 cp ~/.ssh/authorized_keys ~/.ssh/authorized_keys.bak-20261217
 sed -i '/ansible@server-dns$/{/^from=/!s/^/from="10.10.2.16" /}' ~/.ssh/authorized_keys; tail -1 ~/.ssh/authorized_keys
 ```
+
+## 관제 전용 열쇠 (12-21, Ansible 열쇠와 다른 것)
+| 열쇠 | 개인 열쇠 위치 | 공개 열쇠가 들어가는 곳 | 할 수 있는 일 |
+|---|---|---|---|
+| lab-dns | server-monitor `/etc/dnsguard/keys/lab-dns` | server-dns `rocky`의 `authorized_keys` | 속도 제한 처리기의 정해진 명령만 (`from="10.10.2.60"`, 쉘 없음) |
+| ci-role | server-monitor `/etc/dnsguard/keys/ci-role` | lab-ci `root`의 `authorized_keys` | 장애 시작·중지·상태만 |
+
+- server-monitor에서 만들고 밖으로 꺼내지 않는다. 공개 열쇠는 `ansible/monitor.yml`이 옮긴다(lab-ci만 손으로).
+- 지우기: `ansible/monitor-remove.yml`(server-dns), lab-ci는 `dnsguard-monitor`로 끝나는 줄 삭제.

@@ -221,6 +221,19 @@ python3 -m unittest discover -s tests -t .
 
 ---
 
+## 5-1. 운영 DNS에 연결 (12-21 밤, 서버 적용 전)
+
+실험망 3대 대신 운영 DNS 두 대를 보게 하는 방법입니다. 계획과 되돌리기는 `docs/dns-security/plan-ha.md` 7-4.
+
+| 항목 | 내용 |
+|---|---|
+| 관제가 도는 곳 | server-monitor (운영 대역의 새 서버). 설치는 `ansible/monitor.yml` |
+| 주소를 바꾸는 방법 | 장소 파일 `/etc/dnsguard/site.json` (환경 변수 `DNSGUARD_SITE`). 주 DNS, 관제, 보호 목록, 접속 계정만 바뀜 |
+| 바꿀 수 없는 것 | 속도 제한을 걸 수 있는 대역(실험망 10.10.10.0/24). 장소 파일에 넣으면 관제가 시작하지 않음 |
+| 공격 질문 | lab-ci에서 주 DNS로. `flood.py`의 대상과 세기는 lab-ci에서 손으로 바꿈 (운영 대상은 초당 300건) |
+| 주 DNS의 처리기 | `lab-dns/dnsguard-cmd`와 `dnsguard.nft`를 그대로 씀. `rocky` 계정 + sudo로 부름 (SSH 설정을 바꾸지 않으려고) |
+| 실행 | server-monitor에서 `dnsguard --no-ai`. 화면은 `http://10.10.2.60:8080/ha` (VPN) |
+
 ## 6. 남은 일
 
 | 할 일 | 언제 |

@@ -1,0 +1,26 @@
+{
+  "LAB_DNS": "{{ dnsguard_primary }}",
+  "CI_ROLE": "{{ dnsguard_source }}",
+  "CONTROL": "{{ dnsguard_monitor }}",
+  "HOST_NAMES": {
+    "{{ dnsguard_primary }}": "주 DNS (server-dns)",
+    "{{ dnsguard_standby }}": "예비 DNS (server-dns-b)",
+    "{{ dnsguard_source }}": "lab-ci (server-ci 역할)",
+    "{{ dnsguard_monitor }}": "관제 (server-monitor)"
+  },
+  "PROTECTED_IPS": {
+    "{{ dnsguard_primary }}": "주 DNS",
+    "{{ dnsguard_standby }}": "예비 DNS",
+    "{{ dnsguard_monitor }}": "관제 서버",
+    "10.10.10.1": "실험 서브넷 게이트웨이",
+    "10.10.1.77": "server-vpn (VPN 사용자 NAT 주소)"
+  },
+  "PROTECTED_NETS": {
+    "10.10.1.0/24": "관리망 (Service-public: VPN·Bastion·server-lb)",
+    "10.10.2.0/24": "운영 서버 대역 (App-private)",
+    "10.10.3.0/24": "쿠버네티스 대역"
+  },
+  "SSH_USERS": { "{{ dnsguard_primary }}": "rocky" },
+  "SITE_BANNER": "운영 DNS 실제 숫자 (출발지는 실험 서버 lab-ci)",
+  "SITE_MODE": "REAL (운영 DNS)"
+}

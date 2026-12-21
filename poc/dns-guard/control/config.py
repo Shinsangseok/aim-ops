@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ipaddress
+import json
+import os
 
 # ---- 실험망 주소 (요약본 4-5, 고정 주소 제안) ----
 LAB_NET = ipaddress.ip_network("10.10.10.0/24")
@@ -97,6 +99,35 @@ RECORD_PATH = "run-record.jsonl"
 SSH_KEY_LAB_DNS = "/etc/dnsguard/keys/lab-dns"     # 실험 DNS: block/unblock/list/hits/sources 만 허용
 SSH_KEY_CI_ROLE = "/etc/dnsguard/keys/ci-role"     # 감염 역할: start/stop/status 만 허용
 BIND_STATS_URL = "http://%s:8053/json/v1/server" % LAB_DNS
+SSH_USERS = {}               # 주소 -> SSH 계정. 없으면 root (실험망). 운영 DNS는 rocky + sudo (sshd 설정을 바꾸지 않으려고)
+
+# ---- 설치 장소별 값 (12-21 운영 DNS 연결) ----
+# 환경 변수 DNSGUARD_SITE가 가리키는 JSON 파일이 있으면 아래 이름의 값만 바꾼다. 없으면 위 실험망 값 그대로.
+# 대응 대상이 될 수 있는 대역(LAB_NET)은 여기서 바꿀 수 없다: 운영에 연결해도 속도 제한은 실험망 주소에만 걸린다.
+SITE_BANNER = "실험망 실제 숫자"     # 승인 화면 위에 보이는 한 줄
+SITE_MODE = "REAL (실험망)"          # 실행 기록에 남는 구분
+_SITE_KEYS = ("LAB_DNS", "CI_ROLE", "CONTROL", "HOST_NAMES", "PROTECTED_IPS", "PROTECTED_NETS",
+              "SSH_USERS", "SITE_BANNER", "SITE_MODE")
+
+
+def apply_site(path: str) -> list:
+    """장소 파일을 읽어 값을 바꾼다. 바뀐 이름 목록을 돌려준다. 모르는 이름이 있으면 멈춘다 (오타 방지)."""
+    with open(path, encoding="utf-8") as f:
+        site = json.load(f)
+    unknown = sorted(set(site) - set(_SITE_KEYS))
+    if unknown:
+        raise ValueError("장소 파일에 모르는 이름: %s" % ", ".join(unknown))
+    g = globals()
+    for key, value in site.items():
+        if key == "PROTECTED_NETS":
+            value = {ipaddress.ip_network(net): label for net, label in value.items()}
+        g[key] = value
+    g["BIND_STATS_URL"] = "http://%s:8053/json/v1/server" % g["LAB_DNS"]
+    return sorted(site)
+
+
+if os.environ.get("DNSGUARD_SITE"):
+    apply_site(os.environ["DNSGUARD_SITE"])
 
 
 def host_name(ip: str) -> str:

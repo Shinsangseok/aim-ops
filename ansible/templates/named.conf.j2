@@ -27,6 +27,9 @@ options {
 
     dnssec-validation auto;
     version "not disclosed";
+{% if dns_querylog | default(false) | bool %}
+    querylog yes;
+{% endif %}
 {% for line in named_extra_options %}
     {{ line }}
 {% endfor %}
@@ -36,6 +39,17 @@ options {
 // 통계 읽기 (관제 프로그램이 "받은 쿼리 수"를 읽는 곳). dns_stats_allow를 적은 서버에만 생긴다 (예비 DNS, 12-21)
 statistics-channels {
     inet {{ dns_listen_ip }} port {{ dns_stats_port | default(8053) }} allow { {{ dns_stats_allow | join('; ') }}; };
+};
+{% endif %}
+{% if dns_querylog | default(false) | bool %}
+
+// 질문 기록 (관제가 "누가 많이 보내는지" 세는 데 씀). dns_querylog를 켠 서버에만 생긴다 (12-21, 시연이 끝나면 끔)
+logging {
+    channel dnsguard_queries {
+        file "{{ named_dir }}/data/query.log" versions 3 size 200m;
+        print-time yes;
+    };
+    category queries { dnsguard_queries; };
 };
 {% endif %}
 

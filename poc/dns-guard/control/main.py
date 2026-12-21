@@ -45,7 +45,7 @@ def main():
     aim = ai_mod.NoAI() if a.no_ai else ai_mod.OllamaAI()
     run_id = "real-" + time.strftime("%Y%m%d-%H%M%S")
     audit = Audit(config.DB_PATH, config.RECORD_PATH, {
-        "run_id": run_id, "mode": "REAL (실험망)", "host": socket.gethostname(),
+        "run_id": run_id, "mode": config.SITE_MODE, "host": socket.gethostname(),
         "ai": aim.name, "model": getattr(aim, "model", None), "prompt_version": ai_mod.PROMPT_VERSION,
         "response": cfg.RESPONSE, "limit_qps": cfg.LIMIT_QPS if cfg.RESPONSE == "LIMIT_SRC" else None,
         "standby": a.standby,
@@ -54,7 +54,7 @@ def main():
     eng = Engine(clock, BindSource(), SshBlocker(), aim, audit,
                  injector=None if a.no_inject else SshInjector(), cfg=cfg,
                  standby=StandbySource(a.standby) if a.standby else None)
-    srv = web.serve(eng, banner="실험망 실제 숫자")
+    srv = web.serve(eng, banner=config.SITE_BANNER)
     stop = threading.Event()
     try:
         eng.run(stop)

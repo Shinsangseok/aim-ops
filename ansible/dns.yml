@@ -117,27 +117,32 @@
       check_mode: false
       when: dns_verify | default(named_manage_service) | bool
 
+    - name: 읽은 번호 정리
+      ansible.builtin.set_fact:
+        dns_serial_seen: "{{ dns_soa.results | default([]) | map(attribute='stdout', default='응답없음') | list }}"
+
     - name: 미리 보기에서는 지금 번호만 보여 줌 (적용하면 {{ dns_serial }})
       ansible.builtin.debug:
-        msg: "{{ item.item }} 지금 번호 {{ item.stdout }} / 적용 후 {{ dns_serial }}"
-      loop: "{{ dns_soa.results | default([]) }}"
+        msg: "{{ item.0 }} 지금 번호 {{ item.1 }} / 적용 후 {{ dns_serial }}"
+      loop: "{{ dns_servers | default([]) | zip(dns_serial_seen) | list }}"
       loop_control:
-        label: "{{ item.item }}"
+        label: "{{ item.0 }}"
       when:
         - ansible_check_mode
         - dns_verify | default(named_manage_service) | bool
 
     - name: 모든 DNS 서버의 이름 목록이 같은지 확인 (다르면 여기서 멈춤)
       ansible.builtin.assert:
-        that: item.stdout == dns_serial | string
-        success_msg: "{{ item.item }} 번호 {{ item.stdout }} (같음)"
+        that: item.1 == dns_serial | string
+        quiet: true
+        success_msg: "{{ item.0 }} 번호 {{ item.1 }} (같음)"
         fail_msg: >-
-          {{ item.item }}의 이름 목록이 다르거나 답이 없습니다 (그 서버 {{ item.stdout }}, 방금 넣은 목록 {{ dns_serial }}).
+          {{ item.0 }}의 이름 목록이 다르거나 답이 없습니다 (그 서버 {{ item.1 }}, 방금 넣은 목록 {{ dns_serial }}).
           --limit 없이 inventory-all.ini로 다시 실행해 모든 DNS 서버에 넣으세요.
           이 서버에 넣은 설정은 그대로 적용되어 있습니다.
-      loop: "{{ dns_soa.results | default([]) }}"
+      loop: "{{ dns_servers | default([]) | zip(dns_serial_seen) | list }}"
       loop_control:
-        label: "{{ item.item }}"
+        label: "{{ item.0 }} → {{ item.1 }}"
       when:
         - not ansible_check_mode
         - dns_verify | default(named_manage_service) | bool

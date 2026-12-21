@@ -249,7 +249,7 @@ def _ssh(key: str, host: str, command: str, timeout: float = 5.0) -> str:
         "-o", "ConnectTimeout=3",
         "-o", "ControlMaster=auto", "-o", "ControlPath=/run/dnsguard/ssh-%r@%h",
         "-o", "ControlPersist=120",
-        "root@" + host, command,
+        "%s@%s" % (config.SSH_USERS.get(host, "root"), host), command,
     ]
     out = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     if out.returncode != 0:

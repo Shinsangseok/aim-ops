@@ -1,0 +1,171 @@
+# 관제(dns-guard)를 운영 DNS에 연결 (2026-12-21). 계획: docs/dns-security/plan-ha.md 7-4
+# 실행 위치: server-dns의 ~/aim-vpn-ansible, sudo 없이
+#   ① 새 관제 서버만 먼저:  ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml --limit server-monitor
+#   ② 주 DNS 미리 보기:     ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml --check --diff
+#   ③ 적용:                 ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml
+#   (①을 먼저 해야 ②에서 관제 열쇠 줄이 보인다. ①은 운영 서버를 건드리지 않는다)
+#   되돌리기:  ansible/monitor-remove.yml
+# 하는 일
+#   1) server-monitor: 관제 프로그램 복사, 전용 열쇠 2개 생성, 장소 파일(운영 주소), 바로가기 dnsguard
+#   2) server-dns(주 DNS): 속도 제한 처리기와 목록 설치, 관제 열쇠를 "정해진 명령만" 실행하게 등록
+# 하지 않는 일: BIND 설정 변경(통계·질문 기록은 dns.yml), 예비 DNS 변경, 보안 그룹(콘솔), lab-ci(손으로)
+# 열쇠 값은 이 저장소에 없다. server-monitor에서 만들고 공개 열쇠만 Ansible이 옮긴다.
+
+- name: 관제 서버 (server-monitor)
+  hosts: monitor
+  become: true
+  vars:
+    dnsguard_dir: /opt/dnsguard
+    dnsguard_etc: /etc/dnsguard
+    dnsguard_primary: "{{ hostvars['server-dns'].dns_servers[0] }}"     # group_vars/dns.yml의 DNS 서버 목록 (주, 예비 순서)
+    dnsguard_standby: "{{ hostvars['server-dns'].dns_servers[1] }}"
+    dnsguard_source: "10.10.10.20"                 # 공격 질문을 보내는 실험 서버 lab-ci (실제 server-ci는 쓰지 않음)
+    dnsguard_monitor: "{{ ansible_host }}"
+  tasks:
+    - name: 필요한 프로그램 (Python, SSH 클라이언트)
+      ansible.builtin.dnf:
+        name: [python3, openssh-clients]
+        state: present
+      tags: pkg
+
+    - name: 폴더
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ dnsguard_dir }}", mode: "0755" }
+        - { path: "{{ dnsguard_etc }}", mode: "0755" }
+        - { path: "{{ dnsguard_etc }}/keys", mode: "0700" }
+        - { path: /root/.ssh, mode: "0700" }
+
+    - name: 관제 프로그램 복사 (poc/dns-guard/control)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../poc/dns-guard/control"
+        dest: "{{ dnsguard_dir }}/"
+        owner: root
+        group: root
+        mode: "u=rwX,go=rX"
+
+    - name: 지도 화면 파일 (/ha)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../docs/dns-security/demo-ha.html"
+        dest: "{{ dnsguard_dir }}/control/ha.html"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: 장소 파일 (운영 주소, 보호 목록)
+      ansible.builtin.template:
+        src: dnsguard-site.json.j2
+        dest: "{{ dnsguard_etc }}/site.json"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: 바로가기 dnsguard (운영 주소로 실행, 예비 DNS 함께 봄)
+      ansible.builtin.copy:
+        dest: /usr/local/bin/dnsguard
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          # Ansible이 관리하는 파일 (ansible/monitor.yml). 예: dnsguard --no-ai
+          cd {{ dnsguard_dir }} && exec sudo env DNSGUARD_SITE={{ dnsguard_etc }}/site.json python3 -m control.main --standby {{ dnsguard_standby }} "$@"
+
+    - name: 전용 열쇠 만들기 (이미 있으면 그대로)
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N "" -C dnsguard-monitor -f {{ dnsguard_etc }}/keys/{{ item }}
+        creates: "{{ dnsguard_etc }}/keys/{{ item }}"
+      loop: [lab-dns, ci-role]      # 파일 이름은 관제 설정 그대로: lab-dns = DNS 서버용, ci-role = 공격 역할 서버용
+
+    - name: 공개 열쇠 읽기
+      ansible.builtin.slurp:
+        src: "{{ dnsguard_etc }}/keys/{{ item }}.pub"
+      loop: [lab-dns, ci-role]
+      register: dnsguard_pub
+      check_mode: false
+      failed_when: false
+
+    - name: 공개 열쇠 값 정리
+      ansible.builtin.set_fact:
+        dnsguard_pub_dns: "{{ (dnsguard_pub.results[0].content | default('') | b64decode).split()[:2] | join(' ') }}"
+        dnsguard_pub_ci: "{{ (dnsguard_pub.results[1].content | default('') | b64decode).split()[:2] | join(' ') }}"
+
+    - name: 주 DNS의 호스트 열쇠 읽기 (주 DNS에서 직접 읽음. 관제가 접속할 때 맞는 서버인지 확인하는 값)
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      delegate_to: server-dns
+      register: dnsguard_hostkey
+      check_mode: false
+
+    - name: 주 DNS의 호스트 열쇠 등록
+      ansible.builtin.known_hosts:
+        path: /root/.ssh/known_hosts
+        name: "{{ dnsguard_primary }}"
+        key: "{{ dnsguard_primary }} {{ (dnsguard_hostkey.content | b64decode).split()[:2] | join(' ') }}"
+
+    - name: lab-ci에 넣을 한 줄 만들기 (사람이 lab-ci에 붙여 넣음. 공개 열쇠라 비밀 아님)
+      ansible.builtin.copy:
+        dest: "{{ dnsguard_etc }}/lab-ci-key-line.txt"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          restrict,command="/usr/local/sbin/dnsguard-ci-cmd",from="{{ dnsguard_monitor }}" {{ dnsguard_pub_ci }} dnsguard-monitor
+      when: dnsguard_pub_ci | length > 0
+
+- name: 주 DNS (server-dns) 속도 제한 처리기
+  hosts: server-dns
+  become: true
+  vars:
+    dnsguard_monitor: "{{ hostvars[groups['monitor'][0]].ansible_host }}"
+    dnsguard_pub_dns: "{{ hostvars[groups['monitor'][0]].dnsguard_pub_dns | default('') }}"
+  tasks:
+    - name: nftables (목록에 올린 주소만 제한하는 도구)
+      ansible.builtin.dnf:
+        name: nftables
+        state: present
+      tags: pkg
+
+    - name: 폴더
+      ansible.builtin.file:
+        path: /etc/dnsguard
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: 처리기 dnsguard-cmd (실험망 주소 10.10.10.0/24만 제한할 수 있게 고정된 파일)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../poc/dns-guard/lab-dns/dnsguard-cmd"
+        dest: /usr/local/sbin/dnsguard-cmd
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: 목록 틀 dnsguard.nft
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../poc/dns-guard/lab-dns/dnsguard.nft"
+        dest: /etc/dnsguard/          # 끝의 / : 미리 보기(--check)에서 폴더가 아직 없어도 멈추지 않게
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: 목록 불러오기 (이미 있으면 건드리지 않음. 목록은 비어 있고, 비어 있으면 아무것도 막지 않음)
+      ansible.builtin.shell: |
+        nft list table inet dnsguard >/dev/null 2>&1 && exit 0
+        nft -f /etc/dnsguard/dnsguard.nft && echo CHANGED
+      register: dnsguard_nft
+      changed_when: "'CHANGED' in dnsguard_nft.stdout"
+
+    - name: 관제 열쇠 등록 (정해진 명령만, 관제 서버 주소에서만)
+      ansible.builtin.lineinfile:
+        path: /home/rocky/.ssh/authorized_keys
+        regexp: ' dnsguard-monitor$'
+        line: 'restrict,command="sudo /usr/local/sbin/dnsguard-cmd $SSH_ORIGINAL_COMMAND",from="{{ dnsguard_monitor }}" {{ dnsguard_pub_dns }} dnsguard-monitor'
+        backup: true
+      when: dnsguard_pub_dns | length > 0
