@@ -7,7 +7,7 @@
 | 항목 | 내용 |
 |---|---|
 | 보내는 계정 | `aim.cnc.noreply` Gmail (표시명 "AIM 알림"). 앱 비밀번호는 Bitwarden "AIM 알림 Gmail" |
-| 받는 곳 | Keycloak `approved-admins` 그룹 관리자 전원 + Secret `ADMIN_NOTIFY_EMAILS` (중복 제거, 12-21) |
+| 받는 곳 | Keycloak `approved-admins` 그룹 관리자 전원 + Secret `ADMIN_NOTIFY_EMAILS` (중복 제거, 12-21 운영 확인: 일반 사용자는 안 받음) |
 | 보내는 쪽 | 백엔드가 1분마다 Keycloak의 승인 대기 가입자를 확인 → 새 사람이 있으면 메일 |
 | 메일 종류 | 아래 "메일 3종" 표 |
 | 메일 서버 | `smtp.gmail.com:587` (STARTTLS) |

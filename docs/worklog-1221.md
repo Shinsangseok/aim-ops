@@ -2,6 +2,8 @@
 
 > 하루 요약. vanilla `feature/admin-members`는 PR #32로 병합.
 
+**운영 확인 완료 (12-21)**: 회원 목록 정상 표시, "활성" 라벨 PR 병합, 관리자 전원 가입 알림 메일 테스트 통과(관리자는 받고 일반 사용자는 안 받음, Gmail `+` 주소로 테스트).
+
 ## 한 일
 
 | 분야 | 한 일 | 비고 |
@@ -9,7 +11,7 @@
 | 관리자 화면 | **회원 목록** 메뉴 추가 (조회만) | `GET /api/admin/users`가 Keycloak 그룹을 그때그때 읽음. DB에 복사 안 함, 응답은 `Cache-Control: no-store`(브라우저에 안 남김) |
 | 가입 알림 | 받는 사람 = `approved-admins` 그룹 관리자 전원 + `ADMIN_NOTIFY_EMAILS` (같은 주소는 한 번만) | 관리자가 늘어도 Secret 안 고쳐도 됨. [signup-mail.md](signup-mail.md) |
 | 작업 기록 | IoT 데이터 초기화 요청을 **"IoT 데이터 초기화"** 이름으로 기록 | 예전 "기타"로 찍힌 초기화 줄은 **화면에서만** 이름을 바꿔 보여 줌 (DB는 그대로) |
-| 회원 목록 | 상태 이름 "사용 중" → **"활성"** | 브랜치 `fix/member-status-label` |
+| 회원 목록 | 상태 이름 "사용 중" → **"활성"** | `fix/member-status-label` 병합 |
 | 반영 | 12-20 IoT 제외·숨김 PR #30, 결과 배지 제거 PR #31 병합 | [worklog-1220.md](worklog-1220.md) |
 | 메모 | 상세 팝업 "추론 번호" = `measurements.id`, 결과는 `predictions`, 추론 큐는 별도 표 `monitoring_inference_runs` | [activity-log-flow.md](activity-log-flow.md) 부록 |
 
