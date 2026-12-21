@@ -45,6 +45,8 @@
 - [x] Grafana 정식 입구 (12-18): `https://aimw.duckdns.org/grafana/` (VPN 전용, 프론트 nginx 경유). `grafana.aim.internal`은 301. `docs/grafana-embed.md`
 - [x] Argo CD 테스트 연결 (12-16, k8s 담당자 허락): NodePort 32619(HTTPS), sg-k8s-worker 규칙, Nginx(`proxy_cookie_flags ~ nosecure`), DNS → `http://argocd.aim.internal` (V22). Argo 설정 변경 없음
 - [ ] Argo CD 정식 입구 결정 (Grafana와 함께, k8s 담당자)
+- [x] MLflow 내부 주소 (12-21): NodePort 32621, sg-k8s-worker 규칙, Nginx(Host `mlflow:5000`), DNS → `http://mlflow.aim.internal` (VPN 전용). `docs/mlflow-internal.md`
+- [ ] (나중) MLflow 로그인: 기본 인증 또는 Keycloak 앞단
 - [ ] (보류) Zot 레지스트리 주소를 이름으로 (`docs/internal-proxy.md` 다음 단계 참고)
 
 ## 관리자 페이지 VPN 전용 (2026-12-17, split DNS)
@@ -129,7 +131,7 @@
 - [ ] `dns.yml` 개선: `*.apps` 와일드카드(Ingress IP 확정 후, 이름 검사 수정 필요), PTR, 메트릭(statistics-channels + bind_exporter)
 - [ ] Zot을 이름으로 쓸 경우 k8s 노드 DNS(containerd) 설정 (Pod용 CoreDNS와 별개)
 - [x] 저장소 private 전환 (12-19), 이름 `aim-vpn` → `aim-ops`
-- [ ] 읽기 전용 Deploy key (private라 서버에서 `git pull` 하려면 필요. server-dns 한 곳만 있으면 됨)
+- [x] 읽기 전용 Deploy key (12-21): server-dns `~/.ssh/aim-ops-deploy`, `~/.ssh/config` `Host github-aim-ops`, 원격 `git@github-aim-ops:Shinsangseok/aim-ops.git`
 - [ ] 내부 HTTPS 방식 결정 (내부 CA / 우선 http). 12-17 점검: server-ci에는 Envoy 경유 블록 없음, Envoy 경로는 server-lb→30336으로 이미 HTTPS (`docs/internal-proxy.md` "내부 HTTPS 점검")
 - [x] 팀원 피어 발급 및 1:1 전달 (12-15)
 - [ ] VPN 클라이언트끼리 통신 차단(nftables), 필요 시 사용자별 접근 제한
@@ -173,7 +175,6 @@
 | 보안 | server-lb `X-Forwarded-For` 위조 가능 여부 확인 → `$remote_addr`로 덮어쓰기 검토 | Keycloak·백엔드 기록 IP 모두 영향 |
 | 보안 | NetworkPolicy: Keycloak 8443은 Envoy만 | k8s 담당 협의 |
 | 보안 | MySQL `root`@`%` → localhost (먼저 백업 전용 계정 + CronJob 변경) | |
-| 보안 | 서버 저장소 Deploy key (위 "남은 작업") | |
 | 확인 | IoT 장치(출발지 133.186.246.68) 담당 팀원 확인 | 토큰 없이 5분마다 보냄. 숨긴 기록은 DB에 남아 있음 |
 | 나중 | (필요해지면) 거절 사유 칸: 선택 입력, 작업 기록에만 저장, 메일엔 안 넣음 | `docs/worklog-1221.md` 결정 2 |
 | 나중 | OpenBao 비밀 관리, 관리자 화면 로그인 기록 탭, Grafana Keycloak SSO | |
@@ -182,4 +183,4 @@
 - GitHub가 옛 주소(`aim-vpn`)를 새 주소로 넘겨 주지만, 서버의 원격 주소도 바꿔 둔다. 서버 폴더 이름 `~/aim-vpn-ansible`은 그대로.
 - server-dns 프롬프트 (server-ci·server-vpn 비상용 사본도 같음):
   `cd ~/aim-vpn-ansible && git remote set-url origin https://github.com/Shinsangseok/aim-ops.git && git remote -v`
-- private라서 `git pull`은 인증이 필요 → Deploy key 만들 때 주소를 `git@github.com:Shinsangseok/aim-ops.git`로 다시 바꾼다.
+- [x] (12-21) Deploy key로 전환: server-dns 원격 `git@github-aim-ops:Shinsangseok/aim-ops.git` (`~/.ssh/config`의 `Host github-aim-ops`가 `aim-ops-deploy` 키를 씀). server-ci·server-vpn 비상용 사본은 그대로(필요할 때 같은 방식)

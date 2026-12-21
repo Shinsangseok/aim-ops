@@ -32,3 +32,15 @@
 | 개인정보 위험 | 자유 입력 글에 개인정보가 들어갈 수 있음 → 보관 기간 규칙까지 필요 ([data-retention.md](data-retention.md)) |
 
 - 나중에 필요해지면: **선택 입력** 사유 칸, **작업 기록에만** 저장, 가입자 메일에는 안 넣음.
+
+## 오후: MLflow 내부 주소 (12-21)
+- `http://mlflow.aim.internal` 개통 (VPN 전용). PC에서 `nslookup` → 10.10.2.12, `/health` 200. 자세히 [mlflow-internal.md](mlflow-internal.md)
+- 길: PC → BIND → server-ci Nginx :80 → 워커 4대 :32621(NodePort `mlflow-aim-nodeport`) → MLflow Pod :5000
+- MLflow가 `--allowed-hosts`로 이름을 검사해서 Nginx가 Host를 `mlflow:5000`으로 바꿔 보냄 → MLflow 변경 없음
+- 처음엔 Runs 목록 `INTERNAL_ERROR`: MLflow 출처 검사가 POST를 403. MLflow StatefulSet env `MLFLOW_SERVER_CORS_ALLOWED_ORIGINS=http://mlflow.aim.internal`로 해결(aim-deploy `k8s/mlflow-k8s.yaml`, Argo 자동 sync, 14:57 브라우저 Runs 정상 확인). 다른 사이트 요청은 계속 차단. 되돌리기: env 삭제 → sync
+- **주의: MLflow는 로그인이 없어 VPN 사용자 누구나 실험·모델을 수정·삭제할 수 있음** → 공개 입구(server-lb)에는 안 붙임. 나중 후보: MLflow 로그인. Nginx 두 대 역할 차이도 같은 문서에 정리
+
+## 오후: server-dns 저장소 Deploy key (12-21)
+- private `aim-ops`를 server-dns에서 `git pull` 하려고 **읽기 전용 Deploy key** 등록
+- 키 `~/.ssh/aim-ops-deploy`, `~/.ssh/config`에 `Host github-aim-ops`(이 키만 사용), 원격 주소 `git@github-aim-ops:Shinsangseok/aim-ops.git`
+- 읽기 전용이라 서버에서 push는 안 됨(커밋은 GitHub 웹에서). 키가 새도 저장소를 바꿀 수 없음
