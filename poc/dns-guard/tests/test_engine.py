@@ -117,6 +117,20 @@ class EngineFlowTest(unittest.TestCase):
             self.assertEqual(ai_ev["data"]["status"], status, name)
             self.assertIn("RECOVERED", kinds(eng), name)
 
+    def test_no_ai_leaves_no_ai_trace(self):
+        # 12-21 AI 보류: --no-ai면 AI를 부르지 않고, 기록·사실 표·메모에 AI 줄이 없어야 한다. 흐름은 그대로
+        eng = sim.run_scenario("main", self.tmp, quiet=True, no_ai=True)
+        k = kinds(eng)
+        for x in ("AI_ASKED", "AI_RESULT", "MEMO_ASKED", "MEMO_RESULT"):
+            self.assertNotIn(x, k)
+        self.assertIn("RECOVERED", k)
+        appr = next(e for e in eng.audit.events if e["kind"] == "APPROVED")
+        self.assertNotIn("ai_at_approval", appr["data"])
+        snap = eng.snapshot()
+        self.assertFalse(snap["ai_on"])
+        self.assertEqual(snap["memo"]["status"], "OFF")
+        self.assertFalse(any("AI 교차 확인" in r[1] for r in snap["memo"]["rows"]))   # "NXDOMAIN"에도 AI 글자가 있어 문구로 찾음
+
     def test_buttons_refuse_in_wrong_state(self):
         eng = self.run_sc("main")
         self.assertFalse(eng.approve("x")["ok"])

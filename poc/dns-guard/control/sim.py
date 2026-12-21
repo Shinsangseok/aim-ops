@@ -4,6 +4,7 @@
   python3 -m control.sim all             # 모든 시나리오
   python3 -m control.sim main --web      # 승인 화면을 띄우고 실제 시간으로 (사람이 버튼을 누름)
   python3 -m control.sim main --web --speed 5   # 5배속
+  python3 -m control.sim all --no-ai     # AI 없이 (12-21 AI 보류 결정 뒤 기본)
 
 숫자는 모두 가짜다. 실제 실험 기록은 control.main으로 만든다.
 """
@@ -15,7 +16,7 @@ import threading
 import time
 
 from . import config
-from .ai import FakeAI
+from .ai import FakeAI, NoAI
 from .audit import Audit
 from .clock import SimClock
 from .engine import Engine
@@ -94,19 +95,21 @@ SCENARIOS = {
     },
 }
 
-def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0, quiet: bool = False) -> Engine:
+def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0, quiet: bool = False,
+                 no_ai: bool = False) -> Engine:
     sc = SCENARIOS[name]
     os.makedirs(out_dir, exist_ok=True)
     clock = SimClock(start=0.0, speed=speed)
     world = FakeWorld(clock, {"attacks": [dict(a) for a in sc["attacks"]] if not web else []})
-    ai = FakeAI(delay=sc.get("ai_delay", 12.0), mode=sc.get("ai_mode", "match"), memo_mode=sc.get("memo_mode", "good"))
+    ai = NoAI() if no_ai else FakeAI(delay=sc.get("ai_delay", 12.0), mode=sc.get("ai_mode", "match"),
+                                     memo_mode=sc.get("memo_mode", "good"))
     db = os.path.join(out_dir, "sim-%s.sqlite" % name)
     rec = os.path.join(out_dir, "sim-%s.jsonl" % name)
     for p in (db, rec):
         if os.path.exists(p):
             os.remove(p)
     audit = Audit(db, rec, {"run_id": "sim-%s-%d" % (name, int(time.time())), "mode": "SIMULATION (가짜 숫자)",
-                            "scenario": name, "desc": sc["desc"], "ai": "FakeAI(%s)" % ai.mode})
+                            "scenario": name, "desc": sc["desc"], "ai": "off" if no_ai else "FakeAI(%s)" % ai.mode})
     eng = Engine(clock, world, FakeBlocker(world), ai, audit, injector=FakeInjector(world))
 
     if web:
@@ -166,12 +169,13 @@ def main():
     ap.add_argument("--out", default="sim-out")
     ap.add_argument("--web", action="store_true", help="승인 화면을 띄우고 사람이 직접 '장애 발생'·'승인'을 누름")
     ap.add_argument("--speed", type=float, default=1.0, help="--web일 때 배속")
+    ap.add_argument("--no-ai", action="store_true", help="AI 없이 (12-21부터 기본 운영 방식)")
     a = ap.parse_args()
     if a.web:
-        run_scenario("main" if a.scenario == "all" else a.scenario, a.out, web=True, speed=a.speed)
+        run_scenario("main" if a.scenario == "all" else a.scenario, a.out, web=True, speed=a.speed, no_ai=a.no_ai)
         return
     for name in (SCENARIOS if a.scenario == "all" else [a.scenario]):
-        run_scenario(name, a.out)
+        run_scenario(name, a.out, no_ai=a.no_ai)
 
 
 if __name__ == "__main__":

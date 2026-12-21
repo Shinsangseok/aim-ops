@@ -103,6 +103,7 @@ def build_facts(events: list, incident: int, cfg=config):
         d["source_share_pct"] = share_pct(cand["share"])
     d["proposal"] = ("%s만 %d분 차단" % (src, cfg.BLOCK_TTL_SEC // 60)) if (cand and safety_ok) else "실행할 대응안 없음"
     d["ai_crosscheck"] = AI_KO.get(ai_r["data"]["status"], "기록 없음") if ai_r else "기록 없음"
+    d["ai_used"] = first("AI_ASKED") is not None   # --no-ai면 AI를 부르지 않아 표에 AI 줄을 넣지 않음
     d["flood_stopped_before_decision"] = bool(sub)
     if appr:
         d["human_decision"], d["decision_at_sec"] = "승인", round(appr["t"])
@@ -189,7 +190,7 @@ def _rows(d: dict, labels: dict, decided) -> list:
         act = "폭주가 먼저 멈춤 → 차단 안 함"
     else:
         act = name(d["proposal"]) + " → 사람 결정 없음"
-    rows.append(["대응", act + " · AI 교차 확인: " + d["ai_crosscheck"]])
+    rows.append(["대응", act + (" · AI 교차 확인: " + d["ai_crosscheck"] if d.get("ai_used", True) else "")])
     chk = d["recovery_check"]
     if chk == "통과":
         chk += " (차단 → 복구 %d초)" % d["block_to_recovery_sec"]

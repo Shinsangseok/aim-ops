@@ -22,17 +22,6 @@ from .engine import Engine
 from .sources import BindSource, SshBlocker, SshInjector
 
 
-class NoAI:
-    """--no-ai 때 쓰는 빈 AI. 바로 "AI 끔"으로 끝나서 규칙 판단만으로 진행한다."""
-
-    name = "off"
-
-    def start(self, prompt, now, **kw):
-        job = ai_mod._Job(now, 0)
-        job.done, job.error, job.elapsed = True, "AI 끔 (--no-ai)", 0.0
-        return job
-
-
 def main():
     """실제 실험망 연결(BIND 통계·전용 열쇠 ssh)로 관제를 켜고, 승인 화면을 띄운다."""
     ap = argparse.ArgumentParser(description="dns-guard 관제 (실제 실험망)")
@@ -42,7 +31,7 @@ def main():
 
     os.makedirs("/run/dnsguard", mode=0o700, exist_ok=True)   # ssh 연결 재사용 자리
     clock = RealClock()
-    aim = NoAI() if a.no_ai else ai_mod.OllamaAI()
+    aim = ai_mod.NoAI() if a.no_ai else ai_mod.OllamaAI()
     run_id = "real-" + time.strftime("%Y%m%d-%H%M%S")
     audit = Audit(config.DB_PATH, config.RECORD_PATH, {
         "run_id": run_id, "mode": "REAL (실험망)", "host": socket.gethostname(),

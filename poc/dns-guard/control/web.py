@@ -152,7 +152,7 @@ async function refresh(){
     // 탐지 순간 값은 폭주가 막 시작된 구간이 섞여 낮으므로, 옆 '쿼리 수' 칸과 같은 지금 값(최근 10초)을 쓴다
     const sq=(L.src_qps||{})[C&&C.ip];
     sub=(C?'출처 후보: '+C.ip+' ('+C.name+')'+(sq!=null?' · 이 주소의 쿼리 지금 초당 '+sq.toLocaleString()+'건':''):'출처 후보 없음')+
-        '\n조치안: 이 출발지만 5분 차단 (승인하면 실행)'+(rej?' · 안전 검사 탈락: '+rej.label+' — '+rej.reason.split(': ').pop():'')+' · '+(ai||'AI 확인 중…');
+        '\n조치안: 이 출발지만 5분 차단 (승인하면 실행)'+(rej?' · 안전 검사 탈락: '+rej.label+' — '+rej.reason.split(': ').pop():'')+(s.ai_on?' · '+(ai||'AI 확인 중…'):'');
     if(s.quiet_sec!=null&&s.quiet_sec>=s.quiet_min){h='폭주가 '+s.quiet_sec+'초째 멈춤 — 차단하지 않아도 됨';sub='멈춘 서버를 막으면 정상 쿼리만 막혀서 승인은 잠금 · \'사건 종료\'를 누르면 조치 없이 끝남 (다시 폭주하면 새로 탐지)';btn=['close'];}}
   if(st=='PENDING_EXTEND'){cls='o';h='폭주 계속 — 차단 연장 승인 대기';sub='막힌 쿼리가 계속 들어옴 · 연장은 5분씩, 처음 차단부터 최대 15분';cur=3;btn=['approve','reject','unblock'];}
   if(st=='VERIFYING'){cls='b';h='차단 중 — 복구 확인 중 ('+pass+'/3)';sub='3가지를 10초 동안 유지해야 통과';cur=5;btn=['unblock'];}
@@ -168,7 +168,7 @@ async function refresh(){
       NO_ANSWER:['n','AI 답 없음 → 위 표를 쓰세요'],OFF:['n','AI 끔 → 위 표만']}[M.status]||['n',M.status];
     $('memo').innerHTML='<div class="card"><div class="mh">사건 #'+M.incident+' 요약 <span class="mute" style="font-weight:400;font-size:13px">· 기록에서 프로그램이 뽑음</span></div><table>'+
       M.rows.map(r=>'<tr><th>'+esc(r[0])+'</th><td>'+esc(r[1])+'</td></tr>').join('')+'</table>'+
-      '<div class="dh '+ms[0]+'">인계 메모 초안 — '+esc(ms[1])+'</div>'+(M.text?'<div class="dt">'+esc(M.text)+'</div>':'')+'</div>';
+      (s.ai_on?'<div class="dh '+ms[0]+'">인계 메모 초안 — '+esc(ms[1])+'</div>'+(M.text?'<div class="dt">'+esc(M.text)+'</div>':''):'')+'</div>';   // AI 끔: 사실 표만
   }else $('memo').innerHTML='';
   $('banner').className=cls;$('headline').textContent=h;$('sub').textContent=sub;
   $('steps').innerHTML=STEPS.map((n,i)=>'<div class="step '+(i<cur?'done':i==cur?(fail?'fail':(st=='NORMAL'?'done':'now')):'')+'">'+n+'</div>').join('');

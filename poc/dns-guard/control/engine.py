@@ -37,6 +37,7 @@ class Engine:
     def __init__(self, clock, source, blocker, ai, audit, injector=None, cfg=config):
         """clock·source·blocker·ai·injector는 바꿔 끼울 수 있다: 실제(main.py) 또는 가짜(sim.py, 시험)."""
         self.clock, self.source, self.blocker, self.ai = clock, source, blocker, ai
+        self.ai_on = getattr(ai, "name", "") != "off"   # --no-ai: AI를 부르지도, 화면·기록에 AI 줄을 남기지도 않음 (12-21 AI 보류 결정)
         self.audit, self.injector, self.cfg = audit, injector, cfg
         self.lock = threading.RLock()
         self.det = Detector(cfg)
@@ -140,12 +141,13 @@ class Engine:
         self.chosen, self.safety_results = safety.pick(self.analysis["proposals"], self.cands, self.cfg)
         self.ev("SAFETY", {"results": [{"rank": r["rank"], "label": r["label"], "action": r["action"],
                                         "ok": r["ok"], "reason": r["reason"]} for r in self.safety_results]})
-        prompt, self.ai_sources = ai_mod.build_prompt(self.analysis)
-        if hasattr(self.ai, "rule"):
-            self.ai.rule = {k: self.analysis[k] for k in ("attack", "source", "action")}
-        self.ai_job = self.ai.start(prompt, now)
-        self.ev("AI_ASKED", {"ai": self.ai.name, "model": getattr(self.ai, "model", None),
-                             "prompt_version": ai_mod.PROMPT_VERSION, "prompt": prompt})
+        if self.ai_on:
+            prompt, self.ai_sources = ai_mod.build_prompt(self.analysis)
+            if hasattr(self.ai, "rule"):
+                self.ai.rule = {k: self.analysis[k] for k in ("attack", "source", "action")}
+            self.ai_job = self.ai.start(prompt, now)
+            self.ev("AI_ASKED", {"ai": self.ai.name, "model": getattr(self.ai, "model", None),
+                                 "prompt_version": ai_mod.PROMPT_VERSION, "prompt": prompt})
         if self.chosen:
             self._set("PENDING_APPROVAL", "안전 검사 통과: " + self.chosen["label"])
         else:
@@ -269,8 +271,10 @@ class Engine:
             self._set("NEEDS_OPERATOR", self.need_reason)
             return {"ok": False, "error": self.need_reason}
         ip, ttl = p["ip"], int(p["ttl"])
-        ai_status = self.ai_result["status"] if self.ai_result else "PENDING"
-        self.ev("APPROVED", {"proposal": p["label"], "ai_at_approval": ai_status}, actor=operator)
+        info = {"proposal": p["label"]}
+        if self.ai_on:
+            info["ai_at_approval"] = self.ai_result["status"] if self.ai_result else "PENDING"
+        self.ev("APPROVED", info, actor=operator)
         hits0 = self.blocker.hits()
         try:
             self.blocker.block(ip, ttl)
@@ -390,7 +394,7 @@ class Engine:
         self.memo = {"incident": self.incident, "rows": facts["rows"], "status": "WRITING",
                      "text": None, "problems": [], "elapsed": None}
         self.ev("SUMMARY", {"rows": facts["rows"], "data": facts["data"]})
-        if getattr(self.ai, "name", "") == "off":
+        if not self.ai_on:
             self.memo["status"] = "OFF"
             return
         if hasattr(self.ai, "memo_data"):
@@ -454,7 +458,7 @@ class Engine:
                 "safety": self.safety_results and [{k: r[k] for k in ("rank", "label", "ok", "reason")}
                                                    for r in self.safety_results],
                 "chosen": self.chosen and self.chosen["label"],
-                "ai": self.ai_result, "block": block, "checks": self.checks,
+                "ai_on": self.ai_on, "ai": self.ai_result, "block": block, "checks": self.checks,
                 "need_reason": self.need_reason if self.state == "NEEDS_OPERATOR" else None,
                 "events": [{"t": e["t"], "kind": KIND_KO.get(e["kind"], e["kind"]), "actor": e["actor"],
                             "text": describe(e)} for e in self.audit.events[-25:]

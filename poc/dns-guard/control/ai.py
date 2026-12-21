@@ -180,3 +180,14 @@ class FakeAI:
         if self.mode == "mismatch":
             return json.dumps({"attack": r["attack"], "source": "SRC_2", "action": "BLOCK"})
         return json.dumps({k: r[k] for k in ("attack", "source", "action")})
+
+
+class NoAI:
+    """--no-ai 때 쓰는 빈 AI. 바로 "AI 끔"으로 끝나서 규칙 판단만으로 진행한다."""
+
+    name = "off"
+
+    def start(self, prompt, now, **kw):
+        job = _Job(now, 0)
+        job.done, job.error, job.elapsed = True, "AI 끔 (--no-ai)", 0.0
+        return job

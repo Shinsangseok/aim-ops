@@ -30,7 +30,7 @@ def describe(e: dict) -> str:
     if k == "AI_RESULT":
         return "%s (%.1f초)" % (d["text"], d["elapsed"])
     if k == "APPROVED":
-        return "%s (그때 AI: %s)" % (d["proposal"], d["ai_at_approval"])
+        return "%s (그때 AI: %s)" % (d["proposal"], d["ai_at_approval"]) if "ai_at_approval" in d else d["proposal"]
     if k == "BLOCKED":
         return "%s(%s) %d초" % (d["name"], d["ip"], d["ttl"])
     if k in ("RECOVERED", "VERIFY_FAILED"):
