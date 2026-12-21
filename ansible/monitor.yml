@@ -77,7 +77,7 @@
         content: |
           #!/bin/bash
           # Ansible이 관리하는 파일 (ansible/monitor.yml). 예: dnsguard --no-ai
-          cd {{ dnsguard_dir }} && exec sudo env DNSGUARD_SITE={{ dnsguard_etc }}/site.json python3 -m control.main --standby {{ dnsguard_standby }} "$@"
+          cd {{ dnsguard_dir }} && exec sudo env DNSGUARD_SITE={{ dnsguard_etc }}/site.json DNSGUARD_WEB_PORT=80 python3 -m control.main --standby {{ dnsguard_standby }} "$@"
 
     - name: 전용 열쇠 만들기 (이미 있으면 그대로)
       ansible.builtin.command:
@@ -139,6 +139,7 @@
           WorkingDirectory={{ dnsguard_dir }}
           Environment=DNSGUARD_SITE={{ dnsguard_etc }}/site.json
           Environment=PYTHONUNBUFFERED=1
+          Environment=DNSGUARD_WEB_PORT=80
           ExecStart=/usr/bin/python3 -m control.main --no-ai --standby {{ dnsguard_standby }}
           Restart=on-failure
           RestartSec=3

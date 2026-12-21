@@ -1,7 +1,8 @@
 """승인 화면 (Python 기본 http.server).
 
-- GET  /            승인 화면 (글자 위주)
-- GET  /ha          지도 화면 (12-21): 주 DNS·예비 DNS·출발지 사이로 쿼리가 움직이는 그림. 같은 상태와 버튼을 씀
+- GET  /            지도 화면 (기본): 주 DNS·예비 DNS·출발지 사이로 쿼리가 움직이는 그림. 같은 상태와 버튼을 씀
+- GET  /ha          지도 화면 (옛 주소, 같은 화면)
+- GET  /panel       글자 화면 (표 위주)
 - GET  /api/state   지금 상태(JSON)
 - POST /api/<버튼>  approve / reject / unblock / close / inject / stop_inject
   버튼은 시작할 때 터미널에 찍힌 승인 코드와 운영자 이름이 있어야 동작한다.
@@ -51,14 +52,15 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
 
         def do_GET(self):
             """화면은 1초마다 /api/state를 읽어 다시 그린다 (아래 PAGE의 refresh)."""
-            if self.path == "/":
-                self._send(200, PAGE.replace("__BANNER__", banner).encode(), "text/html; charset=utf-8")
-            elif self.path.split("?")[0] == "/ha":
+            if self.path == "/" or self.path.split("?")[0] == "/ha":
+                # 지도 화면을 기본(/)으로. /ha 주소도 그대로 둬서 옛 링크가 깨지지 않게 함.
                 page = ha_page()
                 if page is None:
                     return self._send(404, ("지도 화면 파일이 없습니다. docs/dns-security/demo-ha.html을 "
                                             "poc/dns-guard/control/ha.html로 복사하세요.").encode(), "text/plain; charset=utf-8")
                 self._send(200, page, "text/html; charset=utf-8")
+            elif self.path == "/panel":
+                self._send(200, PAGE.replace("__BANNER__", banner).encode(), "text/html; charset=utf-8")
             elif self.path == "/api/state":
                 # approve_code: 발표 편의로 승인 코드를 화면에 자동 입력(내부 VPN 전용 화면). 콘솔 접근 확인이라는 뜻은 그만큼 약해진다.
                 self._send(200, {**engine.snapshot(), "banner": banner, "approve_code": token})
@@ -84,8 +86,9 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
 
     srv = ThreadingHTTPServer((host, port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print("승인 화면: http://%s:%d/   승인 코드: %s   (%s)" % (host, port, token, banner or "실제"))
-    print("지도 화면: http://%s:%d/ha  (같은 승인 코드)" % (host, port))
+    base = "http://%s" % host if port == 80 else "http://%s:%d" % (host, port)
+    print("지도 화면: %s/   승인 코드: %s   (%s)" % (base, token, banner or "실제"))
+    print("글자 화면: %s/panel  (같은 승인 코드)" % base)
     return srv
 
 

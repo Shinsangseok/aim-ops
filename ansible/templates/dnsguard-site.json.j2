@@ -5,7 +5,7 @@
   "HOST_NAMES": {
     "{{ dnsguard_primary }}": "server-dns",
     "{{ dnsguard_standby }}": "server-dns-b",
-    "{{ dnsguard_source }}": "attack-sim (server-ci 역할)",
+    "{{ dnsguard_source }}": "감염된 내부 서버 (attack-sim)",
     "{{ dnsguard_monitor }}": "관제 (server-monitor)"
   },
   "PROTECTED_IPS": {
@@ -21,6 +21,6 @@
     "10.10.3.0/24": "쿠버네티스 대역"
   },
   "SSH_USERS": { "{{ dnsguard_primary }}": "rocky" },
-  "SITE_BANNER": "운영 DNS 실제 숫자 (출발지는 공격 시뮬 서버 attack-sim)",
+  "SITE_BANNER": "운영 DNS 실제 숫자 (출발지는 감염된 내부 서버 attack-sim)",
   "SITE_MODE": "REAL (운영 DNS)"
 }

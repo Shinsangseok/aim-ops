@@ -146,13 +146,13 @@ table{border-collapse:collapse;margin-top:6px} td,th{padding:2px 12px 2px 0;text
   <aside class="side">
     <section class="card">
       <h2>장애 시나리오 제어 <small id="ctlTag">DEMO</small></h2>
-      <label class="f" for="scn">장애 대상 선택</label>
-      <select id="scn">
-        <option value="flood">공격 질문 폭주 (감염된 server-ci)</option>
+      <label class="f demo-only" for="scn">장애 대상 선택</label>
+      <select id="scn" class="demo-only">
+        <option value="flood">공격 질문 폭주 (감염된 내부 서버)</option>
         <option value="failover">전환 시험 (발표자 PC 1대)</option>
       </select>
       <div class="desc" id="desc"></div>
-      <label class="chk"><input type="checkbox" id="ha" checked><span>예비 DNS 사용 <span class="sub">(끄면 지금의 한 대 구조)</span></span></label>
+      <label class="chk demo-only"><input type="checkbox" id="ha" checked><span>예비 DNS 사용 <span class="sub">(끄면 지금의 한 대 구조)</span></span></label>
       <div class="btns">
         <button class="danger" id="bInject">장애 생성</button>
         <button class="ok" id="bApprove" disabled>해결 (승인)</button>

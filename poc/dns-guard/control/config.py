@@ -85,7 +85,7 @@ OLLAMA_MODEL = "qwen3:1.7b"  # [제안] 모델 시험 결과로 바꿈
 
 # ---- 승인 화면 ----
 WEB_HOST = "0.0.0.0"          # 관제 VM의 모든 주소에서 열림. 보안 그룹이 sg-vpn·sg-lab만 받음
-WEB_PORT = 8080               # [제안]
+WEB_PORT = int(os.environ.get("DNSGUARD_WEB_PORT", "8080"))   # 기본 8080. 운영 서비스는 DNSGUARD_WEB_PORT=80으로 :8080 없이 접속
 
 # ---- 지도 화면 (/ha) ----
 # 화면 파일은 docs/dns-security/demo-ha.html 하나다. 관제 VM에 poc/dns-guard만 복사했다면 그 파일을 control/ha.html로 복사한다.
