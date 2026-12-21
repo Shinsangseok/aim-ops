@@ -70,3 +70,14 @@
 - 내부 쪽 한계는 server-vpn 한 대 → 다음 단계는 VPN 이중화. 나중에 server-vpn에 두 번째 BIND(약 1시간)
 - 자세히 [lb-ha.md](lb-ha.md) 7번
 
+## 밤: 예비 DNS server-dns-b 구성 (12-21) [추가]
+- 낮의 "내부 DNS 이중화 보류"를 풀고 실증으로 당김. 이유와 위치는 [dns-security/plan-ha.md](dns-security/plan-ha.md) 2-4
+- VM: server-dns-b `10.10.2.81`, kr-pub-b(주 DNS는 kr-pub-a), 서브넷 App-private, 보안 그룹 `sg-dns`, 플로팅 IP 없음, m2.c2m4, 삭제 시 디스크도 삭제
+- 보안 그룹: `sg-dns`에 `TCP 22 ← 10.10.2.16/32` 추가 (Ansible 제어 노드). [security-groups.md](security-groups.md)
+- 키: aim-ansible 공개 키를 `from="10.10.2.16"` 제한으로 등록, 백업 `~/.ssh/authorized_keys.bak-20261221`
+- 적용: 4ab4517, `dns.yml --limit server-dns-b` (패키지 설치 → 미리 보기 → 적용, 실패 0건). 주 DNS에는 실행하지 않음
+- 확인(server-dns에서): 두 서버 목록 번호 같음(233440134), 예비가 `gitea.aim.internal` → 10.10.2.12, `aimw.duckdns.org` → 10.10.1.200, 인터넷 이름에도 답함, 53번과 통계용 8053번 열림
+- 통계는 `10.10.10.30`(lab-control)에서만 읽게 넣어 둠. 관제 위치가 정해지면 값과 보안 그룹을 맞춤
+- 추가: `dns.yml` 끝에 두 서버 목록 번호 자동 비교(`group_vars/dns.yml`의 `dns_servers`). 다르면 실행이 멈춤
+- 되돌리기: `inventory-all.ini`와 `dns_servers`에서 server-dns-b 줄 삭제 → VM 삭제 → `sg-dns`의 22번 규칙 삭제. 주 DNS는 바뀐 것이 없어 되돌릴 것이 없음
+- 남은 것: VPN을 켠 PC에서 예비 조회, 관제를 운영 주소로 연결, 공격·전환 시험

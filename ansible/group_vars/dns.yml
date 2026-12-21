@@ -10,6 +10,13 @@ dns_forwarders:
   - "8.8.8.8"
   - "1.1.1.1"
 
+# ===== DNS 서버 목록 (이중화, 12-21) =====
+# dns.yml이 끝날 때 이 주소마다 번호(serial)를 물어 이름 목록이 같은지 확인한다. 다르면 실행이 빨간 글씨로 멈춘다
+# 서버를 늘리면 inventory-all.ini의 [dns]와 여기에 같이 추가한다
+dns_servers:
+  - "10.10.2.16"   # server-dns (주, kr-pub-a)
+  - "10.10.2.81"   # server-dns-b (예비, kr-pub-b)
+
 # ===== 외부 이름을 내부 IP로 (split DNS) =====
 # VPN 사용자가 이 이름을 물으면 공인 IP 대신 아래 사설 IP를 준다. 삭제: 줄을 지우고 실행
 # 서버들은 영향 없음: k8s CoreDNS는 aim.internal만 이 DNS에 묻는다 (docs/k8s-coredns.md)

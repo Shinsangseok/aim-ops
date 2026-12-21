@@ -97,6 +97,51 @@
       when: named_manage_service | bool
       tags: service
 
+    # ----- 이중화 확인 (12-21): 모든 DNS 서버가 같은 이름 목록을 받았는가 -----
+    # group_vars/dns.yml의 dns_servers 주소마다 번호(serial)를 물어, 방금 넣은 목록의 번호와 비교한다.
+    # 번호는 이름 목록 내용으로 계산하므로 같으면 목록도 같다. 읽기만 하고 아무것도 바꾸지 않는다.
+    - name: 바뀐 설정을 먼저 읽게 함 (번호 비교 전)
+      ansible.builtin.meta: flush_handlers
+
+    - name: 각 DNS 서버의 이름 목록 번호 읽기
+      ansible.builtin.shell: |
+        for i in {{ '1' if ansible_check_mode else '1 2 3' }}; do
+          s=$(dig +short +time=2 +tries=1 @{{ item }} {{ dns_zone }} SOA 2>/dev/null | awk '$3 ~ /^[0-9]+$/ {print $3}')
+          [ "$s" = "{{ dns_serial }}" ] && break
+          {{ 'true' if ansible_check_mode else 'sleep 2' }}
+        done
+        echo "${s:-응답없음}"
+      loop: "{{ dns_servers | default([]) }}"
+      register: dns_soa
+      changed_when: false
+      check_mode: false
+      when: dns_verify | default(named_manage_service) | bool
+
+    - name: 미리 보기에서는 지금 번호만 보여 줌 (적용하면 {{ dns_serial }})
+      ansible.builtin.debug:
+        msg: "{{ item.item }} 지금 번호 {{ item.stdout }} / 적용 후 {{ dns_serial }}"
+      loop: "{{ dns_soa.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when:
+        - ansible_check_mode
+        - dns_verify | default(named_manage_service) | bool
+
+    - name: 모든 DNS 서버의 이름 목록이 같은지 확인 (다르면 여기서 멈춤)
+      ansible.builtin.assert:
+        that: item.stdout == dns_serial | string
+        success_msg: "{{ item.item }} 번호 {{ item.stdout }} (같음)"
+        fail_msg: >-
+          {{ item.item }}의 이름 목록이 다르거나 답이 없습니다 (그 서버 {{ item.stdout }}, 방금 넣은 목록 {{ dns_serial }}).
+          --limit 없이 inventory-all.ini로 다시 실행해 모든 DNS 서버에 넣으세요.
+          이 서버에 넣은 설정은 그대로 적용되어 있습니다.
+      loop: "{{ dns_soa.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when:
+        - not ansible_check_mode
+        - dns_verify | default(named_manage_service) | bool
+
   handlers:
     - name: reload named
       ansible.builtin.systemd:
