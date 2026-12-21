@@ -14,7 +14,7 @@ dns_forwarders:
 # VPN 사용자가 이 이름을 물으면 공인 IP 대신 아래 사설 IP를 준다. 삭제: 줄을 지우고 실행
 # 서버들은 영향 없음: k8s CoreDNS는 aim.internal만 이 DNS에 묻는다 (docs/k8s-coredns.md)
 dns_override_zones:
-  - { name: aimw.duckdns.org, ip: "10.10.1.52" }   # server-lb 사설 IP (관리자 페이지 VPN 전용, docs/admin-access.md)
+  - { name: aimw.duckdns.org, ip: "10.10.1.200" }   # [변경] 12-21 server-lb 공유 VIP (Keepalived 이중화, 이전 10.10.1.52, docs/lb-ha.md)
 
 # ===== 이름 목록 =====
 # 추가: 한 줄 넣고 실행 / 삭제: 줄을 지우고 실행
