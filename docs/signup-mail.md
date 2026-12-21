@@ -7,7 +7,7 @@
 | 항목 | 내용 |
 |---|---|
 | 보내는 계정 | `aim.cnc.noreply` Gmail (표시명 "AIM 알림"). 앱 비밀번호는 Bitwarden "AIM 알림 Gmail" |
-| 받는 곳 | 관리자 메일 (Secret `ADMIN_NOTIFY_EMAILS`, 쉼표로 여러 명) |
+| 받는 곳 | Keycloak `approved-admins` 그룹 관리자 전원 + Secret `ADMIN_NOTIFY_EMAILS` (중복 제거, 12-21) |
 | 보내는 쪽 | 백엔드가 1분마다 Keycloak의 승인 대기 가입자를 확인 → 새 사람이 있으면 메일 |
 | 메일 종류 | 아래 "메일 3종" 표 |
 | 메일 서버 | `smtp.gmail.com:587` (STARTTLS) |
@@ -20,7 +20,7 @@
 |---|---|
 | `SMTP_USER` | 보내는 Gmail 주소 |
 | `SMTP_PASSWORD` | Gmail **앱 비밀번호** 16자리 (일반 비밀번호 아님) |
-| `ADMIN_NOTIFY_EMAILS` | 받는 관리자 메일 |
+| `ADMIN_NOTIFY_EMAILS` | 추가로 받을 관리자 메일 (관리자 그룹 밖 주소도 가능) |
 | `SIGNUP_CHECK_SECONDS` | 확인 주기(초). 지금 `60` |
 | `SIGNUP_RESULT_MAIL` | (선택) `0`이면 가입자 결과 메일만 끔. 없으면 켜짐 |
 
