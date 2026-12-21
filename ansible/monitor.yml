@@ -19,7 +19,7 @@
     dnsguard_etc: /etc/dnsguard
     dnsguard_primary: "{{ hostvars['server-dns'].dns_servers[0] }}"     # group_vars/dns.yml의 DNS 서버 목록 (주, 예비 순서)
     dnsguard_standby: "{{ hostvars['server-dns'].dns_servers[1] }}"
-    dnsguard_source: "10.10.10.20"                 # 공격 질문을 보내는 실험 서버 lab-ci (실제 server-ci는 쓰지 않음)
+    dnsguard_source: "10.10.10.20"                 # 공격 질문을 보내는 서버 attack-sim (옛 lab-ci). 실제 server-ci는 쓰지 않음
     dnsguard_monitor: "{{ ansible_host }}"
   tasks:
     - name: 필요한 프로그램 (Python, SSH 클라이언트)
@@ -48,6 +48,7 @@
         owner: root
         group: root
         mode: "u=rwX,go=rX"
+      notify: 관제 다시 시작
 
     - name: 지도 화면 파일 (/ha)
       ansible.builtin.copy:
@@ -56,6 +57,7 @@
         owner: root
         group: root
         mode: "0644"
+      notify: 관제 다시 시작
 
     - name: 장소 파일 (운영 주소, 보호 목록)
       ansible.builtin.template:
@@ -64,6 +66,7 @@
         owner: root
         group: root
         mode: "0644"
+      notify: 관제 다시 시작
 
     - name: 바로가기 dnsguard (운영 주소로 실행, 예비 DNS 함께 봄)
       ansible.builtin.copy:
@@ -117,6 +120,44 @@
         content: |
           restrict,command="/usr/local/sbin/dnsguard-ci-cmd",from="{{ dnsguard_monitor }}" {{ dnsguard_pub_ci }} dnsguard-monitor
       when: dnsguard_pub_ci | length > 0
+
+    # 자동 실행: 터미널에서 매번 띄우지 않아도 부팅 때 켜지고, 꺼지면 다시 켜진다.
+    # 승인 코드는 켤 때마다 새로 생기므로 sudo journalctl -u dnsguard 로 본다.
+    - name: 관제 자동 실행 서비스 파일
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/dnsguard.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=dns-guard 관제 (운영 DNS 감시 + 승인/지도 화면)
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          WorkingDirectory={{ dnsguard_dir }}
+          Environment=DNSGUARD_SITE={{ dnsguard_etc }}/site.json
+          ExecStart=/usr/bin/python3 -m control.main --no-ai --standby {{ dnsguard_standby }}
+          Restart=on-failure
+          RestartSec=3
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: 관제 다시 시작
+
+    - name: 관제 서비스 켜기 (부팅 때 자동 실행)
+      ansible.builtin.systemd:
+        name: dnsguard
+        daemon_reload: true
+        enabled: true
+        state: started
+
+  handlers:
+    - name: 관제 다시 시작
+      ansible.builtin.systemd:
+        name: dnsguard
+        state: restarted
 
 - name: 주 DNS (server-dns) 속도 제한 처리기
   hosts: server-dns
