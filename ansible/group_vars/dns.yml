@@ -27,5 +27,6 @@ dns_records:
   - { name: sonar,   ip: "10.10.2.12" }   # server-ci (SonarQube, Nginx 80)
   - { name: grafana, ip: "10.10.2.12" }   # k8s Grafana (server-ci Nginx → NodePort 32618, 테스트)
   - { name: argocd,  ip: "10.10.2.12" }   # k8s Argo CD (server-ci Nginx → NodePort 32619 HTTPS, 테스트)
+  - { name: mlflow,  ip: "10.10.2.12" }   # [추가 12-21] MLflow (server-ci Nginx → NodePort 32621, VPN 전용)
   # 위치 확정 후 추가
   # - { name: s3,    ip: "" }
