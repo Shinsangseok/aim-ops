@@ -53,10 +53,14 @@ svg#map{width:100%;height:auto;display:block}
 .ln.weak{stroke:var(--warn);stroke-dasharray:3 7;opacity:.8}
 .ln.broken{stroke:var(--crit);stroke-dasharray:1 8;opacity:.9}
 .ln.thin{stroke:var(--axis);stroke-width:1.2;stroke-dasharray:3 4;opacity:1}
+.ln.cut{stroke:var(--crit);stroke-width:2;stroke-dasharray:1 8;opacity:.9}
+.ln.ghost{stroke:none}
+.grp{fill:none;stroke:var(--grid);stroke-width:1.2;rx:8}
+.gtitle{fill:var(--text-2);font-size:11.5px;font-weight:700}
 .ln.hide,.lbl.hide{display:none}
 .lbl{fill:var(--text-2);font-size:10.5px}
 .pt{stroke:var(--surface);stroke-width:1.5}
-.pt.on{fill:var(--good)} .pt.fault{fill:var(--crit)} .pt.recover{fill:var(--blue)} .pt.weak{fill:var(--warn)}
+.pt.on{fill:var(--good)} .pt.fault{fill:var(--crit)} .pt.recover{fill:var(--blue)} .pt.weak{fill:var(--warn)} .pt.cut{fill:var(--crit)}
 .fx{fill:none;stroke:var(--crit);stroke-width:1.5}
 .banner{margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);
   display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
@@ -79,6 +83,8 @@ button:disabled{opacity:.35;cursor:not-allowed}
 button.danger{background:#5a1c1d;border-color:var(--crit)}
 button.ok{background:#0d3d16;border-color:var(--good)}
 button.reset{grid-column:1/3;font-weight:400}
+button.wide{grid-column:1/3}
+button.sw{background:#10305a;border-color:var(--blue)}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .steps{list-style:none;margin:0;padding:0}
 .steps li{display:grid;grid-template-columns:26px 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--grid)}
@@ -123,7 +129,7 @@ table{border-collapse:collapse;margin-top:6px} td,th{padding:2px 12px 2px 0;text
 <div class="grid">
   <div class="col">
   <section class="card">
-    <h2>전체 데이터 흐름 및 장애 영향 범위 <small>VPN 사용자 → 이름 조회(DNS) → 대문(Nginx) → 내부 도구</small></h2>
+    <h2>전체 데이터 흐름 및 장애 영향 범위 <small>VPN 사용자 → 이름 조회(DNS) → server-ci (Nginx) → 내부 도구</small></h2>
     <div class="legend" aria-label="선과 점의 뜻">
       <span><svg viewBox="0 0 34 8"><path d="M1 4H33" stroke="#0aac23" stroke-width="1.6" opacity=".5"/><circle cx="9" cy="4" r="3" fill="#0aac23"/><circle cx="24" cy="4" r="3" fill="#0aac23"/></svg>활성 경로</span>
       <span><svg viewBox="0 0 34 8"><path d="M1 4H33" stroke="#7a7a7a" stroke-width="2" stroke-dasharray="2 6" stroke-linecap="round"/></svg>예비 경로 (대기)</span>
@@ -137,8 +143,8 @@ table{border-collapse:collapse;margin-top:6px} td,th{padding:2px 12px 2px 0;text
   </section>
   <div class="tiles">
   <div class="card tile"><div class="k">주 DNS에 도착한 질문</div><div class="v"><span id="mQps">0</span><small>건/초</small></div><div class="n" id="mNx">없는 이름 응답 0%</div></div>
-  <div class="card tile"><div class="k" id="kOk">사용자 이름 조회 (6개 이름)</div><div class="v"><span id="mOk">6</span><small id="mOkOf">/ 6 성공</small></div><div class="n" id="mVia">주 DNS가 응답</div></div>
-  <div class="card tile"><div class="k">속도 제한으로 버려진 질문</div><div class="v"><span id="mDrop">0</span><small>건/초</small></div><div class="n" id="nDrop">server-ci 출발 질문만 대상</div></div>
+  <div class="card tile"><div class="k" id="kOk">사용자 이름 조회 (7개 이름)</div><div class="v"><span id="mOk">7</span><small id="mOkOf">/ 7 성공</small></div><div class="n" id="mVia">주 DNS가 응답</div></div>
+  <div class="card tile"><div class="k">속도 제한으로 버려진 질문</div><div class="v"><span id="mDrop">0</span><small>건/초</small></div><div class="n" id="nDrop">감염된 내부 서버의 질문만 대상</div></div>
   <div class="card tile"><div class="k" id="kImpact">사용자가 장애를 겪은 시간</div><div class="v"><span id="mImpact">0.0</span><small>초</small></div><div class="n" id="nImpact">이름 조회가 하나라도 실패한 시간</div></div>
   </div>
   </div>
@@ -149,13 +155,14 @@ table{border-collapse:collapse;margin-top:6px} td,th{padding:2px 12px 2px 0;text
       <label class="f demo-only" for="scn">장애 대상 선택</label>
       <select id="scn" class="demo-only">
         <option value="flood">공격 질문 폭주 (감염된 내부 서버)</option>
-        <option value="failover">전환 시험 (발표자 PC 1대)</option>
+        <option value="failover">전환 시험 (시험 사용자 1대)</option>
       </select>
       <div class="desc" id="desc"></div>
       <label class="chk demo-only"><input type="checkbox" id="ha" checked><span>예비 DNS 사용 <span class="sub">(끄면 지금의 한 대 구조)</span></span></label>
       <div class="btns">
         <button class="danger" id="bInject">장애 생성</button>
         <button class="ok" id="bApprove" disabled>해결 (승인)</button>
+        <button class="wide sw live-only" id="bFailover">전환 시험 (예비 DNS로 30초)</button>
         <button class="reset demo-only" id="bReset">시연 초기화</button>
       </div>
       <div class="live-only">
@@ -197,8 +204,10 @@ table{border-collapse:collapse;margin-top:6px} td,th{padding:2px 12px 2px 0;text
 /* =====================================================================
    구조: [상태 V] → render() 가 화면을 그림.
    - 파일로 열면 DemoSource(정해진 순서 재생)가 V를 바꿈. 숫자는 예시.
-   - 관제 프로그램이 /ha 로 띄우면 LiveSource가 GET /api/state 를 1초마다 읽어 V를 채우고,
+   - 관제 프로그램이 띄우면(http://monitor.aim.internal) LiveSource가 GET /api/state 를 1초마다 읽어 V를 채우고,
      단추는 POST /api/<버튼> 으로 보냄 (운영자 이름 + 승인 코드). render()와 점 움직임은 같이 씀.
+   - 내부 도구 칸은 내부 DNS에 등록된 이름 중 Nginx(server-ci)를 거치는 것 전부 (ansible/group_vars/dns.yml).
+     관제가 2초마다 직접 조회하는 이름 목록(config.PROBE_NAMES)과 같은 순서.
      주소 끝에 ?demo 를 붙이면 관제에서 열어도 예시 재생으로 봄.
    ===================================================================== */
 const SPEED = Math.max(0.25, Number(new URLSearchParams(location.search).get("speed")) || 1);
@@ -212,33 +221,45 @@ const ZONES = [
   {x:256, y:46, w:512, h:566, t:"02 DNS 인프라"},
   {x:792, y:46, w:396, h:566, t:"03 내부 서비스"},
 ];
-const TOOLS = [["Gitea","gitea"],["Jenkins","jenkins"],["Zot","zot"],["SonarQube","sonar"],["Grafana","grafana"],["Argo CD","argocd"]];
+const TOOLS = [["Gitea","gitea"],["Jenkins","jenkins"],["Zot","zot"],["SonarQube","sonar"],["Grafana","grafana"],["Argo CD","argocd"],["MLflow","mlflow"]];
+const NT = TOOLS.length;
+const TOOL_ROW = [202, 278, 398, 474];                 /* 도구 칸의 줄 위치: 위 두 줄 = server-ci 안, 아래 두 줄 = 쿠버네티스 */
+const GROUPS = [
+  {x:802, y:178, w:376, h:172, t:"server-ci 안"},
+  {x:802, y:374, w:376, h:172, t:"쿠버네티스 (NodePort로 전달)"},
+];
 const NODES = [
-  {id:"ci",   x:30,  y:92,  w:190, h:66, t:"server-ci",            s:"빌드 서버 · 10.10.2.12"},
+  {id:"ci",   x:30,  y:92,  w:190, h:66, t:"감염된 내부 서버",     s:"attack-sim · 10.10.10.20"},
   {id:"user", x:30,  y:288, w:190, h:66, t:"VPN 사용자 (팀원 PC)", s:"이름으로 내부 도구 접속"},
   {id:"vpn",  x:30,  y:400, w:190, h:66, t:"server-vpn",           s:"WireGuard · 10.10.1.77"},
-  {id:"ctl",  x:30,  y:534, w:190, h:62, t:"관제",                 s:"2초마다 숫자 읽기"},
+  {id:"ctl",  x:30,  y:534, w:190, h:62, t:"관제",                 s:"감시 · 전환 시험용 시험 사용자"},
   {id:"ext",  x:500, y:86,  w:250, h:50, t:"바깥 DNS",             s:"8.8.8.8 · 1.1.1.1 (바깥 이름 전달)", plain:true},
   {id:"fw",   x:285, y:206, w:150, h:72, t:"방화벽",               s:"nftables · 속도 제한"},
   {id:"dns1", x:500, y:200, w:250, h:84, t:"주 DNS · server-dns",  s:"BIND · 10.10.2.16"},
   {id:"dns2", x:500, y:400, w:250, h:84, t:"예비 DNS",             s:"BIND · 주 DNS와 같은 설정 코드"},
   {id:"ans",  x:500, y:540, w:250, h:56, t:"Ansible 설정 코드",    s:"두 DNS를 같은 코드로 구성", plain:true},
-  {id:"ngx",  x:810, y:92,  w:360, h:62, t:"대문 (Nginx)",         s:"server-ci 안에서 동작 · *.aim.internal"},
-].concat(TOOLS.map((t,i)=>({id:"tool"+i, x:810+(i%2)*188, y:214+Math.floor(i/2)*84, w:172, h:62, t:t[0], s:t[1]+".aim.internal"})));
+  {id:"ngx",  x:810, y:92,  w:360, h:62, t:"server-ci (Nginx)",    s:"접속 요청을 도구별로 나눠 줌 · *.aim.internal"},
+  {id:"svc",  x:810, y:556, w:360, h:46, t:"서비스 주소 · aimw.duckdns.org", s:"내부 주소(server-lb)로 바꿔 답함 → 웹 · Keycloak", plain:true},
+].concat(TOOLS.map((t,i)=>({id:"tool"+i, x:i%2 ? 1006 : 810, y:TOOL_ROW[Math.floor(i/2)], w:164, h:62, t:t[0], s:t[1]+".aim.internal"})));
+const TOOL_CY = i => TOOL_ROW[Math.floor(i/2)] + 31;
 const LINES = [
   {id:"user_vpn", d:"M125,354 L125,400"},
   {id:"vpn_p",    d:"M220,422 L240,422 L240,258 L285,258", lbl:["이름 질문 → 주 DNS", 288, 198]},
   {id:"fw_p",     d:"M435,242 L500,242"},
   {id:"vpn_s",    d:"M220,454 L500,454", lbl:["이름 질문 → 예비 DNS", 290, 447]},
   {id:"vpn_ngx",  d:"M220,438 L262,438 L262,345 L780,345 L780,122 L810,122", lbl:["도구 접속", 430, 338]},
-  {id:"ngx_a",    d:"M990,154 L990,200 L896,200 L896,214"},
-  {id:"ngx_b",    d:"M990,154 L990,200 L1084,200 L1084,214"},
+  /* Nginx → 도구 7개: 보이는 선은 줄기 하나 + 가지, 점은 도구마다 따로 (ghost = 선은 안 그리고 점만) */
+  {id:"ngx_tree", nodots:true, d:"M990,154 L990,505 "+[0,2,4].map(i=>`M974,${TOOL_CY(i)} L1006,${TOOL_CY(i)}`).join(" ")+` M974,${TOOL_CY(6)} L990,${TOOL_CY(6)}`},
   {id:"ci_fw",    d:"M220,124 L270,124 L270,226 L285,226", lbl:["공격 질문", 226, 114]},
   {id:"p_ext",    d:"M625,200 L625,136", fixed:"thin"},
   {id:"ans_s",    d:"M625,540 L625,484", fixed:"thin"},
-];
+  /* 전환 시험: 관제 안 시험 사용자의 질문 (시험 중에만 보임) */
+  {id:"ctl_p",    d:"M220,556 L420,556 L420,278", lbl:["시험 질문 → 주 DNS", 262, 549]},
+  {id:"ctl_s",    d:"M220,574 L470,574 L470,470 L500,470", lbl:["시험 질문 → 예비 DNS", 262, 591]},
+].concat(TOOLS.map((t,i)=>({id:"ngx_"+i, ghost:true, k:0.45, d:`M990,154 L990,${TOOL_CY(i)} L${i%2 ? 1006 : 974},${TOOL_CY(i)}`})));
+const NGX_LINES = ["ngx_tree"].concat(TOOLS.map((t,i)=>"ngx_"+i));
 /* 선의 상태별 점: [초당 점 수, 속도(px/초), 반지름] */
-const FLOW = { on:[2.2,95,3.8], recover:[3,115,4.2], fault:[16,270,3.2], weak:[0.8,55,3.6] };
+const FLOW = { on:[2.2,95,3.8], recover:[3,115,4.2], fault:[16,270,3.2], weak:[0.8,55,3.6], cut:[1.3,95,3.6] };
 
 const map = $("map");
 const N = {}, L = {};
@@ -247,11 +268,15 @@ ZONES.forEach((z,i)=>{
   map.appendChild(el("text",{class:"ztitle",x:z.x+12,y:z.y+22},z.t));
   map.appendChild(el("text",{class:"zstat",x:z.x+z.w-12,y:z.y+22,"text-anchor":"end",id:"z"+i}));
 });
+GROUPS.forEach(g=>{
+  map.appendChild(el("rect",{class:"grp",x:g.x,y:g.y,width:g.w,height:g.h,rx:8}));
+  map.appendChild(el("text",{class:"gtitle",x:g.x+10,y:g.y+16},g.t));
+});
 const gLines = el("g",{}), gDots = el("g",{}), gNodes = el("g",{}), gFx = el("g",{});
 map.appendChild(gLines); map.appendChild(gDots); map.appendChild(gNodes); map.appendChild(gFx);
 LINES.forEach(l=>{
-  const p = el("path",{class:"ln "+(l.fixed||"on"),d:l.d}); gLines.appendChild(p);
-  const o = {id:l.id, p, fixed:l.fixed, mode:l.fixed||"on", len:0, acc:0, sink:false};
+  const p = el("path",{class:"ln "+(l.fixed||"on")+(l.ghost?" ghost":""),d:l.d}); gLines.appendChild(p);
+  const o = {id:l.id, p, fixed:l.fixed, mode:l.fixed||"on", len:0, acc:0, sink:false, ghost:l.ghost, nodots:l.nodots, k:l.k||1};
   if (l.lbl){ o.t = el("text",{class:"lbl",x:l.lbl[1],y:l.lbl[2]},l.lbl[0]); gLines.appendChild(o.t); }
   L[l.id] = o;
 });
@@ -279,7 +304,7 @@ function setNode(id, cls, text, extra){
 function setLine(id, mode, sink){
   const l=L[id]; if (l.fixed) return;
   l.mode = mode; l.sink = !!sink;
-  l.p.setAttribute("class","ln "+mode);
+  l.p.setAttribute("class","ln "+mode+(l.ghost?" ghost":""));
   if (l.t) l.t.setAttribute("class","lbl"+(mode==="hide"?" hide":""));
 }
 function setZone(i, cls, text){
@@ -295,9 +320,9 @@ function frame(now){
   const dt = Math.min(0.1, (now-lastFrame)/1000); lastFrame = now;
   for (const id in L){
     const l = L[id], f = FLOW[l.mode];
-    if (!f || l.fixed) continue;
+    if (!f || l.fixed || l.nodots) continue;
     if (!l.len) l.len = l.p.getTotalLength();
-    l.acc += f[0]*dt;
+    l.acc += f[0]*dt*l.k;
     while (l.acc >= 1){ l.acc -= 1;
       const c = el("circle",{class:"pt "+l.mode, r:f[2]}); gDots.appendChild(c);
       dots.push({l, c, pos:Math.random()*8, v:f[1]*(0.85+Math.random()*0.3), mode:l.mode});
@@ -354,8 +379,8 @@ function log(title, text){
   $("log").prepend(d);
 }
 function banner(cls, title, text, path){ $("banner").className="banner "+cls; $("bTitle").textContent=title; $("bText").textContent=text; $("bPath").textContent=path; }
-const STAGES = ["사용자","VPN","DNS","대문 (Nginx)","내부 도구"];
-const STAGE_SUB = ["팀원 PC","server-vpn","주 / 예비","server-ci","Gitea 외 5개"];
+const STAGES = ["사용자","VPN","DNS","Nginx","내부 도구"];
+const STAGE_SUB = ["팀원 PC","server-vpn","주 / 예비","server-ci",`Gitea 외 ${NT-1}개`];
 function stages(list){
   $("stages").innerHTML="";
   list.forEach((s,i)=>{
@@ -368,8 +393,8 @@ function stages(list){
 /* ---------- 상태 V 와 그리기 ---------- */
 const TOOL_IDS = TOOLS.map((_,i)=>"tool"+i);
 const DESC = {
-  flood:"감염된 server-ci가 없는 이름(랜덤 서브도메인)을 주 DNS에 대량으로 질문합니다.",
-  failover:"발표자 PC 한 대에서만 주 DNS로 가는 길을 막아, 예비 DNS가 대신 답하는지 확인합니다. 운영 DNS는 멈추지 않고 다른 팀원 PC에는 영향이 없습니다.",
+  flood:"감염된 내부 서버(attack-sim)가 없는 이름(랜덤 서브도메인)을 주 DNS에 대량으로 질문합니다.",
+  failover:"주 DNS가 관제 안 '시험 사용자' 한 대의 질문만 잠깐 받지 않게 해서, 그 질문이 예비 DNS로 넘어가 답을 받는지 확인합니다. 운영 DNS는 멈추지 않고 팀원 PC에는 영향이 없습니다.",
 };
 function freshSteps(){ return [0,1,2,3].map(()=>({state:"wait", detail:""})); }
 const V = {
@@ -377,63 +402,96 @@ const V = {
   phase:"normal",          // normal | fault | await | act | verify | done
   primary:"ok",            // ok | slow | down | rebuild
   standby:"standby",       // standby | serving | none
-  userOk:6,                // 사용자 이름 조회 성공 수 (0~6)
+  userOk:NT,               // 사용자 이름 조회 성공 수 (0~NT)
   flood:false, limit:false, impact:false,
-  pathCut:false,           // 전환 시험: 발표자 PC에서만 주 DNS 길이 막힘
+  ft:null,                 // 전환 시험: null 또는 {phase:"cut"|"return"|"done", left, total, viaS, viaP, fail, back, switchMs, dropped, noStandby, why}
   steps:freshSteps(), impactSec:0,
   target:{qps:20,nx:0,drop:0}, cur:{qps:20,nx:0,drop:0}, hist:[],
 };
 const PHASE_TAG = {normal:"대기 중", fault:"대응 중", await:"승인 대기", act:"조치 중", verify:"복구 확인 중", done:"복구 확인됨", need:"사람 판단 필요"};
 
+/* 전환 시험의 한 줄 상태와 4단계 (예시 재생과 실제 연결이 같이 씀).
+   시험 사용자 = 관제 안에서 PC처럼 묻는 프로그램: 주 DNS에 먼저 묻고 1초 안에 답이 없으면 예비 DNS에 묻는다. */
+const sec1 = ms => (ms/1000).toFixed(1)+"초";
+function ftBanner(f){
+  const cnt = `시험 사용자 조회 ${f.total}건: 예비 DNS 응답 ${f.viaS}건 · 주 DNS 응답 ${f.viaP}건 · 실패 ${f.fail}건`;
+  const sw = f.switchMs!=null ? ` · 처음 넘어갈 때 ${sec1(f.switchMs)}` : "";
+  const safe = "운영 DNS와 팀원 PC는 그대로입니다.";
+  if (f.phase==="done") banner(f.fail ? "warn" : "good", "전환 시험 끝"+(f.back>0 ? " · 주 DNS로 복귀" : f.why ? " · "+f.why : ""),
+    cnt+sw+(f.dropped!=null ? ` · 주 DNS가 버린 시험 질문 ${f.dropped}건` : "")+".", "사용자 → VPN → 주 DNS → Nginx → 도구");
+  else if (f.phase==="return") banner("blue","전환 시험: 주 DNS로 복귀 확인 중",
+    `버림이 풀렸습니다. 시험 사용자가 다시 주 DNS의 답을 받는지 봅니다 (${Math.min(f.back,3)}/3). `+cnt+".","시험 사용자 → 주 DNS");
+  else if (f.noStandby) banner("crit","전환 시험: 예비 DNS 없음 · 시험 사용자의 이름 조회 실패",
+    `주 DNS가 시험 사용자의 질문만 버리는 중입니다(남은 ${f.left}초). 넘어갈 곳이 없어 조회 ${f.fail}건이 실패했습니다. `+safe,"시험 사용자 → 주 DNS (버림)");
+  else if (f.viaS>0) banner("blue","전환 시험 중 · 예비 DNS가 시험 사용자에게 응답",
+    cnt+sw+`. 주 DNS는 시험 사용자의 질문만 버리는 중입니다(남은 ${f.left}초). `+safe,"시험 사용자 → 주 DNS (버림) → 예비 DNS");
+  else banner("warn","전환 시험 시작 · 주 DNS가 시험 사용자의 질문만 버리는 중",
+    "시험 사용자는 주 DNS에 먼저 묻고, 1초 안에 답이 없으면 예비 DNS에 묻습니다. "+safe,"시험 사용자 → 주 DNS (버림)");
+}
+function ftSteps(f){
+  const S = freshSteps(), seen = f.viaS + f.fail > 0;
+  S[0] = seen ? {state:"done", detail:"시험 사용자: 주 DNS가 1초 안에 답하지 않음"}
+              : {state:"doing", detail:"시험 사용자가 주 DNS에 묻는 중 (1초 안에 답이 없으면 예비로)"};
+  if (!seen) return S;
+  S[1] = {state:"done", detail:"대상은 시험 사용자 1대 · 운영 주 DNS 정상 · 팀원 PC 영향 없음"};
+  S[2] = f.noStandby ? {state:"fail", detail:`넘어갈 예비 DNS 없음 · 조회 ${f.fail}건 실패`}
+       : {state: f.phase==="cut" ? "doing" : "done", detail:`자동 전환(사람 승인 없음): 예비 DNS 응답 ${f.viaS}건 · 실패 ${f.fail}건`+(f.switchMs!=null ? ` · 처음 넘어갈 때 ${sec1(f.switchMs)}` : "")};
+  if (f.phase==="return") S[3] = {state:"doing", detail:`주 DNS로 복귀 확인 중 ${Math.min(f.back,3)}/3`};
+  else if (f.phase==="done") S[3] = f.back>0 ? {state:"done", detail:`주 DNS가 다시 답함 · 전환 중 실패 ${f.fail}건`}
+                                             : {state:"wait", detail:(f.why || "끝")+" · 주 DNS 복귀는 확인하지 않음"};
+  return S;
+}
+
 function render(){
-  const v=V, ok=v.userOk, serving = v.standby==="serving", test = v.scn==="failover", imp = v.impact ? "impact" : "", impAll = test ? "" : imp;
-  const who = test ? "발표자 PC" : "사용자";
-  N.user.tEl.textContent = test ? "발표자 PC (1대)" : "VPN 사용자 (팀원 PC)";
-  N.user.sEl.textContent = test ? "다른 팀원 PC는 이 시험과 무관" : "이름으로 내부 도구 접속";
-  const uCls = ok===6 ? "good" : ok===0 ? "crit" : "warn";
+  const v=V, ok=v.userOk, serving = v.standby==="serving", imp = v.impact ? "impact" : "";
+  const ft = v.phase==="normal" ? v.ft : null, ftOn = !!ft && ft.phase!=="done", cut = ftOn && ft.phase==="cut";
+  const uCls = ok===NT ? "good" : ok===0 ? "crit" : "warn";
   /* 상자 */
   setNode("ci", !v.flood ? "good" : v.limit ? "warn" : "crit", !v.flood ? "정상" : v.limit ? "속도 제한 중 (5분 기한)" : "공격 질문 발생");
-  setNode("vpn","good","정상"); setNode("ctl","good","감시 중 · 정상 조회 확인");
-  setNode("fw", v.limit ? "blue" : "idle", v.limit ? "초당 50건만 통과" : "제한 없음");
-  const P = {ok:["good","Active · 정상 조회 6/6"], slow:["warn","응답 저하 · 정상 조회 4/6"], down:["crit","정지 · 정상 조회 0/6"], rebuild:["blue","설정 코드로 다시 구성 중"]}[v.primary];
+  setNode("vpn","good","정상");
+  setNode("ctl", ftOn ? "blue" : "good", ftOn ? `전환 시험 중 · 시험 조회 ${ft.total}건` : "감시 중 · 정상 조회 확인");
+  setNode("fw", (v.limit || cut) ? "blue" : "idle", v.limit ? "초당 50건만 통과" : cut ? "시험 질문만 버림" : "제한 없음");
+  const P = {ok:["good",`Active · 정상 조회 ${NT}/${NT}`], slow:["warn",`응답 저하 · 정상 조회 ${NT-2}/${NT}`], down:["crit",`정지 · 정상 조회 0/${NT}`], rebuild:["blue","설정 코드로 다시 구성 중"]}[v.primary];
   setNode("dns1", P[0], P[1]);
-  const B = {standby:["idle","대기 · 이름 목록 복제 완료"], serving:["blue","전환됨 · 대신 응답 중 6/6"], none:["idle","없음 (지금의 한 대 구조)"]}[v.standby];
+  const B = {standby:["idle","대기 · 이름 목록 복제 완료"], serving:["blue", ft ? "시험 사용자에게 응답 중" : `전환됨 · 대신 응답 중 ${NT}/${NT}`], none:["idle","없음 (지금의 한 대 구조)"]}[v.standby];
   setNode("dns2", B[0], B[1], v.standby==="none" ? "off" : "");
-  setNode("user", uCls, `이름 조회 ${ok}/6 성공`, imp);
-  setNode("ngx","good","정상", impAll);
-  TOOL_IDS.forEach((id,i)=>{ const fail=i>=ok; setNode(id, fail ? (ok===0?"crit":"warn") : "good", fail ? "이름으로 접속 실패" : "이름으로 접속 가능", impAll); });
+  setNode("user", uCls, `이름 조회 ${ok}/${NT} 성공`, imp);
+  setNode("ngx","good","정상", imp);
+  TOOL_IDS.forEach((id,i)=>{ const fail=i>=ok; setNode(id, fail ? (ok===0?"crit":"warn") : "good", fail ? "이름으로 접속 실패" : "이름으로 접속 가능", imp); });
   /* 선 */
-  const pDead = v.pathCut;
   setLine("user_vpn","on");
-  setLine("vpn_p", pDead ? "broken" : v.primary==="slow" ? "weak" : "on");
-  setLine("fw_p",  pDead ? "broken" : (v.flood && !v.limit) ? "fault" : "on");
-  setLine("vpn_s", v.standby==="none" ? "hide" : serving ? "recover" : "standby");
-  const acc = ok===6 ? "on" : ok===0 ? "broken" : "weak";
-  setLine("vpn_ngx",acc); setLine("ngx_a",acc); setLine("ngx_b",acc);
+  setLine("vpn_p", v.primary==="slow" ? "weak" : "on");
+  setLine("fw_p",  (v.flood && !v.limit) ? "fault" : "on");
+  setLine("vpn_s", v.standby==="none" ? "hide" : (serving && !ft) ? "recover" : "standby");   /* 전환 시험 중의 예비 응답은 시험 사용자 것 */
+  const acc = ok===NT ? "on" : ok===0 ? "broken" : "weak";
+  setLine("vpn_ngx",acc); NGX_LINES.forEach(id=>setLine(id,acc));
   setLine("ci_fw", v.flood ? "fault" : "hide", v.limit);
+  setLine("ctl_p", cut ? "cut" : ftOn ? "on" : "hide", cut);                                  /* 시험 질문: 버려지는 동안 방화벽에서 ✕ */
+  setLine("ctl_s", cut && !ft.noStandby ? (ft.viaS>0 ? "recover" : "standby") : "hide");
   /* 구역 · 한 줄 상태 · 단계 띠 */
   setZone(0, !v.flood ? "good" : v.limit ? "warn" : "crit", !v.flood ? "정상" : v.limit ? "제한 중" : "공격 출발지");
-  setZone(1, pDead && !serving ? "warn" : serving ? "blue" : v.primary==="slow" ? "warn" : "good",
-             serving ? "예비로 전환" : v.pathCut ? "발표자 PC만 길 막힘" : v.primary==="slow" ? "주 DNS 응답 저하" : "정상");
-  setZone(2, uCls, ok===6 ? "정상" : test ? "발표자 PC만 접속 장애" : "이름 접속 장애");
-  const dnsStage = serving ? ["blue","예비 DNS 응답"] : v.pathCut ? ["warn","발표자 PC에 응답 없음"] : v.primary==="ok" ? (v.phase==="verify" ? ["blue","복구 확인 중"] : ["good","주 DNS 응답"]) : v.primary==="slow" ? ["warn","응답 저하"] : ["crit","응답 없음"];
-  stages([[uCls, ok===6?"정상":"접속 실패"],["good","정상"],dnsStage,["good","정상"],[uCls, ok===6?"정상":"이름 접속 장애"]]);
-  const mainPath="사용자 → VPN → 주 DNS → 대문 → 도구";
-  if (v.phase==="normal") banner("good","모든 영역 정상 · 주 경로 활성", v.ha ? "주 DNS가 이름 질문에 답하고, 예비 DNS는 같은 이름 목록을 가지고 대기합니다." : "주 DNS 한 대가 이름 질문에 답합니다. 예비는 없습니다.", mainPath);
+  setZone(1, ftOn ? "blue" : ft ? "good" : serving ? "blue" : v.primary==="slow" ? "warn" : "good",
+             ftOn ? "전환 시험 중 · 운영 DNS는 정상" : ft ? "전환 시험 끝 · 정상" : serving ? (v.primary==="ok" ? "주 DNS 정상 · 일부는 예비 사용" : "예비로 전환") : v.primary==="slow" ? "주 DNS 응답 저하" : "정상");
+  setZone(2, uCls, ok===NT ? "정상" : "이름 접속 장애");
+  const dnsStage = ftOn ? ["blue","전환 시험 중"] : ft ? ["good","주 DNS 응답"] : serving ? ["blue", v.primary==="ok" ? "주 정상 · 예비도 응답" : "예비 DNS 응답"] : v.primary==="ok" ? (v.phase==="verify" ? ["blue","복구 확인 중"] : ["good","주 DNS 응답"]) : v.primary==="slow" ? ["warn","응답 저하"] : ["crit","응답 없음"];
+  stages([[uCls, ok===NT?"정상":"접속 실패"],["good","정상"],dnsStage,["good","정상"],[uCls, ok===NT?"정상":"이름 접속 장애"]]);
+  const mainPath="사용자 → VPN → 주 DNS → Nginx → 도구";
+  if (ft) ftBanner(ft);
+  else if (v.phase==="normal") banner("good","모든 영역 정상 · 주 경로 활성", v.ha ? "주 DNS가 이름 질문에 답하고, 예비 DNS는 같은 이름 목록을 가지고 대기합니다." : "주 DNS 한 대가 이름 질문에 답합니다. 예비는 없습니다.", mainPath);
   else if (v.phase==="verify") banner("blue","조치 완료 · 복구 확인 중","기준을 10초 동안 유지하는지 확인합니다.", mainPath);
-  else if (v.phase==="done") banner("good","복구 확인됨", (v.scn==="flood" ? "속도 제한은 5분 뒤 스스로 풀립니다. " : "막은 길을 다시 열었고 주 DNS로 복귀했습니다. ")+`${who}가 장애를 겪은 시간: ${v.impactSec.toFixed(1)}초.`, mainPath);
-  else if (serving) banner("blue",`예비 DNS로 전환됨 · ${who} 접속 유지`, test ? "발표자 PC의 이름 조회가 예비 DNS로 이어집니다. 운영 DNS와 다른 다른 팀원 PC는 그대로입니다." : "사람이 판단하는 동안에도 이름 조회는 이어집니다. 원인은 아직 남아 있습니다.",`${who} → VPN → 예비 DNS → 대문 → 도구`);
-  else if (ok<6) banner(uCls,`${who} 장애 발생 · 예비 없음`, test ? "예비가 없으면 발표자 PC의 이름 접속이 끊깁니다. 다른 팀원 PC는 그대로입니다." : "승인과 조치가 끝날 때까지 이름으로 접속하는 도구가 영향을 받습니다.", ok===0 ? `${who} → VPN → 주 DNS (응답 없음)` : `${who} → VPN → 주 DNS (응답 저하)`);
-  else if (v.scn==="flood") banner("crit","주 DNS에 공격 질문 폭주","없는 이름을 묻는 질문이 몰려 주 DNS의 응답이 느려집니다.","server-ci → 방화벽 → 주 DNS");
-  else banner("warn","전환 시험: 발표자 PC에서만 주 DNS 길 막힘","운영 DNS는 정상입니다. 발표자 PC 한 대만 주 DNS에 닿지 않습니다.","발표자 PC → VPN → 주 DNS (막음)");
+  else if (v.phase==="done") banner("good","복구 확인됨", `속도 제한은 5분 뒤 스스로 풀립니다. 사용자가 장애를 겪은 시간: ${v.impactSec.toFixed(1)}초.`, mainPath);
+  else if (serving) banner("blue","예비 DNS로 전환됨 · 사용자 접속 유지","사람이 판단하는 동안에도 이름 조회는 이어집니다. 원인은 아직 남아 있습니다.","사용자 → VPN → 예비 DNS → Nginx → 도구");
+  else if (ok<NT) banner(uCls,"사용자 장애 발생 · 예비 없음","승인과 조치가 끝날 때까지 이름으로 접속하는 도구가 영향을 받습니다.", ok===0 ? "사용자 → VPN → 주 DNS (응답 없음)" : "사용자 → VPN → 주 DNS (응답 저하)");
+  else banner("crit","주 DNS에 공격 질문 폭주","없는 이름을 묻는 질문이 몰려 주 DNS의 응답이 느려집니다.","감염된 내부 서버 → 방화벽 → 주 DNS");
   /* 오른쪽 */
-  drawSteps(v.steps);
-  $("phaseTag").textContent = PHASE_TAG[v.phase];
+  drawSteps(ft ? ftSteps(ft) : v.steps);
+  $("phaseTag").textContent = ft ? (ftOn ? "전환 시험 중" : "전환 시험 끝") : PHASE_TAG[v.phase];
   $("desc").textContent = DESC[v.scn];
-  const idle = v.phase==="normal";
-  $("bInject").disabled=!idle; $("bApprove").disabled = v.phase!=="await"; $("scn").disabled=!idle; $("ha").disabled=!idle;
+  const idle = v.phase==="normal" && !ftOn;
+  $("bInject").disabled=!idle; $("bInject").textContent = v.scn==="failover" ? "전환 시험 시작" : "장애 생성";
+  $("bApprove").disabled = v.phase!=="await"; $("scn").disabled=!idle; $("ha").disabled=!idle;
   $("mOk").textContent = ok;
-  $("mVia").textContent = serving ? "예비 DNS가 응답 · 첫 질문만 약 1초 지연" : ok===6 ? "주 DNS가 응답" : ok===0 ? "주 DNS만 있음 · 전부 실패" : "주 DNS만 있음 · 일부 실패";
+  $("mVia").textContent = (serving && !ft) ? "예비 DNS가 응답 · 첫 질문만 약 1초 지연" : ok===NT ? "주 DNS가 응답" : ok===0 ? "주 DNS만 있음 · 전부 실패" : "주 DNS만 있음 · 일부 실패";
 }
 
 /* ---------- DemoSource: 정해진 순서 재생 (예시 숫자) ---------- */
@@ -443,55 +501,73 @@ const step=(i,state,detail)=>{ V.steps[i]={state, detail:detail||V.steps[i].deta
 const DemoSource = {
   reset(){
     timers.forEach(clearTimeout); timers=[];
-    Object.assign(V,{pathCut:false, phase:"normal", primary:"ok", standby:V.ha?"standby":"none", userOk:6, flood:false, limit:false, impact:false,
+    Object.assign(V,{ft:null, phase:"normal", primary:"ok", standby:V.ha?"standby":"none", userOk:NT, flood:false, limit:false, impact:false,
       steps:freshSteps(), impactSec:0, target:{qps:20,nx:0,drop:0}, cur:{qps:20,nx:0,drop:0}});
     render();
   },
   inject(){
-    if (V.phase!=="normal") return;
-    V.phase="fault"; step(0,"doing");
-    const flood = V.scn==="flood";
-    if (flood){ V.flood=true; V.primary="slow"; V.target={qps:2400,nx:97,drop:0}; log("장애 생성: 공격 질문 폭주","server-ci가 없는 이름을 초당 약 2,400건 질문합니다."); }
-    else { V.pathCut=true; log("전환 시험 시작","발표자 PC 한 대에서만 주 DNS로 가는 길을 막았습니다. 운영 DNS는 그대로입니다."); }
+    if (V.phase!=="normal" || (V.ft && V.ft.phase!=="done")) return;
+    if (V.scn==="failover") return this.failover();
+    V.ft=null; V.phase="fault"; step(0,"doing");
+    V.flood=true; V.primary="slow"; V.target={qps:2400,nx:97,drop:0};
+    log("장애 생성: 공격 질문 폭주","감염된 내부 서버가 없는 이름을 초당 약 2,400건 질문합니다.");
     render();
-    after(flood?1.5:1.2, ()=>{
+    after(1.5, ()=>{
       if (V.ha){ V.standby="serving"; log("자동 전환","주 DNS가 1초 안에 답하지 않은 질문을 예비 DNS가 응답합니다."); }
-      else { V.userOk = flood?4:0; log("이름 조회 실패", flood ? "예비 DNS가 없어 이름 조회 일부가 실패합니다." : "예비 DNS가 없어 발표자 PC의 이름 조회가 모두 실패합니다."); }
+      else { V.userOk = NT-2; log("이름 조회 실패","예비 DNS가 없어 이름 조회 일부가 실패합니다."); }
     });
-    after(flood?4:3.5, ()=>{
-      step(0,"done", flood ? "초당 약 2,400건 · 없는 이름 97% · 출처 후보 server-ci" : "발표자 PC: 주 DNS 응답 없음"); step(1,"doing");
-      log("장애 탐지", flood ? "질문 수와 없는 이름 비율이 기준을 2번 연속 넘었습니다." : "발표자 PC의 주 DNS 조회가 연속으로 실패했습니다.");
+    after(4, ()=>{
+      step(0,"done","초당 약 2,400건 · 없는 이름 97% · 출처 후보 attack-sim"); step(1,"doing");
+      log("장애 탐지","질문 수와 없는 이름 비율이 기준을 2번 연속 넘었습니다.");
     });
-    after(flood?6.5:6, ()=>{
+    after(6.5, ()=>{
       V.impact=true;
-      step(1,"done", !flood ? (V.ha ? "영향: 발표자 PC 1대뿐 · 예비 DNS가 응답 · 다른 팀원 영향 없음" : "영향: 발표자 PC 1대의 이름 접속 실패 · 다른 팀원 영향 없음") : V.ha ? "영향권: 이름으로 접속하는 도구 6개 · 예비 DNS가 응답해 사용자 영향 없음" : "영향: 이름으로 접속하는 도구 6개 중 일부 접속 실패");
-      step(2,"doing", flood ? "승인 대기 · 조치안: server-ci만 5분 속도 제한 (초당 50건)" : "승인 대기 · 조치안: 막은 길 다시 열기");
-      log("영향 분석", flood ? "이 DNS에 이름을 묻는 쪽: VPN 사용자. 영향권: 내부 도구 6개." : "영향 범위: 발표자 PC 1대. 운영 DNS와 다른 다른 팀원 PC는 영향 없음.");
+      step(1,"done", V.ha ? `영향권: 이름으로 접속하는 도구 ${NT}개 · 예비 DNS가 응답해 사용자 영향 없음` : `영향: 이름으로 접속하는 도구 ${NT}개 중 일부 접속 실패`);
+      step(2,"doing","승인 대기 · 조치안: attack-sim만 5분 속도 제한 (초당 50건)");
+      log("영향 분석",`이 DNS에 이름을 묻는 쪽: VPN 사용자. 영향권: 내부 도구 ${NT}개.`);
       V.phase="await";
     });
+  },
+  failover(){   /* 전환 시험 (예시 재생): 12초 버림 → 복귀 3번 확인. 실제 연결에서는 관제가 주 DNS에 명령을 보냄 */
+    const ha = V.ha, f = V.ft = {phase:"cut", left:12, total:0, viaS:0, viaP:0, fail:0, back:0, switchMs:null, dropped:0, noStandby:!ha};
+    log("전환 시험 시작","주 DNS가 시험 사용자의 질문만 버립니다. 운영 DNS와 팀원 PC는 그대로입니다.");
+    render();
+    const t = ()=>{
+      if (V.ft !== f) return;
+      if (f.phase==="cut"){
+        f.left--; f.total++; f.dropped++;
+        if (ha){
+          f.viaS++;
+          if (f.switchMs==null){ f.switchMs=1003; log("시험 사용자가 예비 DNS로 넘어감","주 DNS가 1초 안에 답하지 않아 예비 DNS에 물어 답을 받았습니다."); }
+          if (f.viaS===3) V.standby="serving";
+        } else { f.fail++; if (f.fail===1) log("시험 사용자의 이름 조회 실패","넘어갈 예비 DNS가 없습니다 (지금의 한 대 구조)."); }
+        if (f.left<=0){ f.phase="return"; log("버림 해제","주 DNS가 시험 사용자의 질문을 다시 받습니다."); }
+        return after(1,t);
+      }
+      f.total++; f.viaP++; f.back++;
+      if (f.back<3) return after(1,t);
+      f.phase="done"; if (ha) V.standby="standby";
+      log("전환 시험 끝",`시험 사용자 조회 ${f.total}건: 예비 DNS 응답 ${f.viaS}건 · 실패 ${f.fail}건.`);
+      after(12, ()=>{ if (V.ft === f) V.ft=null; });
+    };
+    after(1,t);
   },
   approve(){
     if (V.phase!=="await") return;
     V.phase="act";
-    if (V.scn==="flood"){
-      V.limit=true; V.target={qps:70,nx:68,drop:2350};
-      log("승인 → 속도 제한","server-ci 출발 질문만 초당 50건까지 받고, 넘는 질문은 방화벽에서 버립니다.");
-      render();
-      after(2.5, ()=>{ step(2,"done","server-ci만 초당 50건 통과 · 넘는 질문은 버림"); this._recover(); });
-    } else {
-      log("승인 → 길 다시 열기","발표자 PC에서 주 DNS로 가는 길을 다시 엽니다.");
-      render();
-      after(2, ()=>{ step(2,"done","발표자 PC의 주 DNS 길을 다시 엶"); this._recover(); });
-    }
+    V.limit=true; V.target={qps:70,nx:68,drop:2350};
+    log("승인 → 속도 제한","감염된 내부 서버의 질문만 초당 50건까지 받고, 넘는 질문은 방화벽에서 버립니다.");
+    render();
+    after(2.5, ()=>{ step(2,"done","attack-sim만 초당 50건 통과 · 넘는 질문은 버림"); this._recover(); });
   },
   _recover(){
-    V.primary="ok"; V.userOk=6; V.pathCut=false;
+    V.primary="ok"; V.userOk=NT;
     if (V.ha){ V.standby="standby"; log("복귀","주 DNS가 다시 응답합니다. 예비 DNS는 대기로 돌아갑니다."); }
     V.phase="verify"; step(3,"doing","기준 유지 확인 중 0/10초");
     let n=0; const tickV=()=>{ if (V.phase!=="verify") return; n++;
       if (n<10){ step(3,"doing",`기준 유지 확인 중 ${n}/10초`); after(0.4,tickV); }
-      else { V.phase="done"; V.impact=false; step(3,"done","정상 조회 6/6 · 없는 이름 응답 평소 수준 · 응답 시간 기준 이내");
-             log("복구 검증 통과",`${V.scn==="failover"?"발표자 PC":"사용자"}가 장애를 겪은 시간 ${V.impactSec.toFixed(1)}초.`+(V.scn==="flood"?" server-ci는 담당자에게 인계합니다.":"")); }
+      else { V.phase="done"; V.impact=false; step(3,"done",`정상 조회 ${NT}/${NT} · 없는 이름 응답 평소 수준 · 응답 시간 기준 이내`);
+             log("복구 검증 통과",`사용자가 장애를 겪은 시간 ${V.impactSec.toFixed(1)}초. 감염된 서버는 담당자에게 인계합니다.`); }
     };
     after(0.4,tickV);
   },
@@ -553,13 +629,13 @@ let lastT=performance.now();
 function impactTimer(){
   if (LIVE) return;
   const now=performance.now(), dt=(now-lastT)/1000*SPEED; lastT=now;
-  if (V.userOk<6 && V.phase!=="normal" && V.phase!=="done") V.impactSec+=dt;
+  if (V.userOk<NT && V.phase!=="normal" && V.phase!=="done") V.impactSec+=dt;
   $("mImpact").textContent=V.impactSec.toFixed(1);
 }
 
 
 /* ---------- LiveSource: 관제 프로그램에 연결 (GET /api/state, POST /api/<버튼>) ----------
-   관제 프로그램이 이 화면을 /ha 로 띄우면 자동으로 이쪽을 쓴다. 파일로 열면 위의 DemoSource(예시 숫자).
+   관제 프로그램이 이 화면을 띄우면 자동으로 이쪽을 쓴다. 파일로 열면 위의 DemoSource(예시 숫자).
    판단은 하지 않는다: 관제가 준 상태를 V에 옮겨 render()로 그리고, 숫자와 문구만 실제 값으로 덮어쓴다. */
 const esc = x => String(x==null?"":x);
 const mmss = n => Math.floor(n/60)+"분 "+(n%60)+"초";
@@ -583,7 +659,7 @@ const LiveSource = {
   },
   offline(){
     banner("crit","관제 프로그램에 연결 안 됨","관제 프로그램이 켜져 있는지 확인하세요. 화면의 숫자는 마지막으로 읽은 값입니다.","");
-    ["bInject","bApprove","bStop","bUnblock","bReject","bClose"].forEach(id=>{ $(id).disabled = true; });
+    ["bInject","bApprove","bFailover","bStop","bUnblock","bReject","bClose"].forEach(id=>{ $(id).disabled = true; });
     $("phaseTag").textContent = "연결 끊김";
   },
   async act(name){
@@ -594,19 +670,22 @@ const LiveSource = {
         body: JSON.stringify({operator:$("op").value, code:$("code").value})});
       code = r.status; j = await r.json();
     } catch(e){ j = {ok:false, error:"관제 프로그램에 연결 안 됨"}; }
-    $("msg").textContent = j.ok ? "보냄: "+name : "안 됨: "+(j.error || code);
+    const KO = {inject:"장애 생성", approve:"승인", stop_inject:"장애 중지", unblock:"해제", reject:"거부", close:"사건 종료",
+                failover_test:"전환 시험 시작", failover_stop:"주 DNS로 바로 복귀"};
+    $("msg").textContent = j.ok ? "보냄: "+(KO[name] || name) : "안 됨: "+(j.error || code);
     $("msg").className = "msg "+(j.ok ? "" : "bad");
     this.poll();
   },
   inject(){ this.act("inject"); }, approve(){ this.act("approve"); }, reset(){},
+  failover(){ const F = this.s && this.s.failover; if (F) this.act(F.running ? "failover_stop" : "failover_test"); },
   apply(s){
     this.s = s;
     if (s.approve_code){ const c = $("code"); if (c.value !== s.approve_code) c.value = s.approve_code; c.readOnly = true; }  // 발표 편의: 승인 코드 자동 입력
     const L = s.last || {}, B = s.block, SB = s.standby, st = s.state, A = s.act_ko || "속도 제한";
-    const P = s.probes || [], tot = P.length || 6, ha = !!SB;
+    const P = s.probes || [], tot = P.length || NT, ha = !!SB, F = s.failover;
     const pOk = P.length ? P.filter(p=>p.ok).length : tot;
     const bothOk = P.length ? P.filter(p=>p.ok || p.sb_ok).length : tot;
-    const seen = ha ? bothOk : pOk, six = n => Math.round(n/tot*6);
+    const seen = ha ? bothOk : pOk, scale = n => Math.round(n/tot*NT);
     const thr = s.threshold_qps || 200, lq = B ? B.limit_qps : s.limit_qps;
     const quiet = s.quiet_sec != null && s.quiet_sec >= s.quiet_min;
     const blockedFlood = !!B && B.blocked_qps >= B.flood_qps;
@@ -618,13 +697,17 @@ const LiveSource = {
     const imp = s.impact || {single_sec:0, ha_sec:0};
 
     /* 1) 상태 V */
-    V.scn = "flood"; V.ha = ha; V.pathCut = false;
+    V.scn = "flood"; V.ha = ha;
+    /* 전환 시험: 진행 중이면 그대로, 끝난 뒤 20초 동안은 결과를 남김 (예비 DNS의 받은 질문 수가 10초 평균이라 그동안 "응답 중"으로 남음) */
+    const fv = F && (F.running || (F.ended != null && s.now - F.ended < 20));
+    V.ft = !fv ? null : {phase: F.running ? F.phase : "done", left:F.left_sec || 0, total:F.total || 0, viaS:F.via_standby || 0, viaP:F.via_primary || 0,
+                         fail:F.failed || 0, back:F.returned || 0, switchMs:F.switch_ms, dropped:F.running ? null : F.dropped, noStandby:false, why:F.why};
     V.phase = st === "NORMAL" ? ((over || L.anomalous) ? "fault" : "normal")
             : (st === "PENDING_APPROVAL" || st === "PENDING_EXTEND") ? "await"
             : st === "VERIFYING" ? "verify" : st === "RECOVERED" ? "done" : "need";
     V.primary = pOk === 0 ? "down" : (pOk < tot || (L.probe_ms != null && L.probe_ms > 100)) ? "slow" : "ok";
     V.standby = !ha ? "none" : SB.serving ? "serving" : "standby";
-    V.userOk = six(seen);
+    V.userOk = scale(seen);
     V.limit = !!B;
     V.flood = B ? blockedFlood : (st === "PENDING_APPROVAL" ? !quiet : over);
     V.impact = st !== "NORMAL" && st !== "RECOVERED";
@@ -650,19 +733,22 @@ const LiveSource = {
     const sq = (L.src_qps || {})[src.ip];
     setNode("ci", !V.flood && !B ? "good" : B ? "warn" : "crit",
       B ? `${A} 중 · ${blockedFlood ? "남은 "+mmss(B.left_sec) : "공격 멈춤"}` : V.flood ? "공격 질문"+(sq!=null ? " 초당 "+fmt(sq)+"건" : " 발생") : "정상");
-    setNode("fw", B ? "blue" : "idle", B ? (lq ? `초당 ${lq}건만 통과` : "전부 차단") : "제한 없음");
+    const ft = V.phase === "normal" ? V.ft : null, ftOn = !!ft && ft.phase !== "done";
+    if (B) setNode("fw", "blue", lq ? `초당 ${lq}건만 통과` : "전부 차단");
+    else if (!(ftOn && ft.phase === "cut")) setNode("fw", "idle", "제한 없음");
     N.dns1.tEl.textContent = "주 DNS · "+(site.primary.name || ""); N.dns1.sEl.textContent = "BIND · "+(site.primary.ip || "");
     setNode("dns1", {ok:"good", slow:"warn", down:"crit"}[V.primary],
       ({ok:"Active", slow:"응답 저하", down:"응답 없음"}[V.primary])+` · 정상 조회 ${pOk}/${tot}`+(L.probe_ms!=null ? ` · ${L.probe_ms}ms` : ""));
     if (ha){
       N.dns2.sEl.textContent = "BIND · "+SB.ip;
       if (!SB.ok) setNode("dns2","crit",`응답 없음 · 정상 조회 ${SB.probe_ok}`);
-      else if (SB.serving) setNode("dns2","blue",`대신 응답 중 · 넘어온 질문 초당 ${SB.client_qps}건`);
+      else if (SB.serving && ft && !ftOn) setNode("dns2","idle",`대기 · 시험 질문 멈춤 (10초 평균 ${SB.client_qps}건/초)`);
+      else if (SB.serving) setNode("dns2","blue", ft ? `시험 사용자에게 응답 중 · 초당 ${SB.client_qps}건` : `대신 응답 중 · 넘어온 질문 초당 ${SB.client_qps}건`);
       else setNode("dns2","idle",`대기 · 정상 조회 ${SB.probe_ok}`+(SB.client_qps==null ? " · 통계 못 읽음" : ""));
     }
     const uCls = seen === tot ? "good" : seen === 0 ? "crit" : "warn";
     setNode("user", uCls, `이름 조회 ${seen}/${tot} 성공`, V.impact ? "impact" : "");
-    setNode("ctl", s.learning ? "blue" : "good", s.learning ? "평소 값 측정 중 (켠 뒤 20초)" : `감시 중 · 켠 뒤 ${Math.round(s.now)}초`);
+    if (!ftOn) setNode("ctl", s.learning ? "blue" : "good", s.learning ? "평소 값 측정 중 (켠 뒤 20초)" : `감시 중 · 켠 뒤 ${Math.round(s.now)}초`);
     TOOLS.forEach((t,i)=>{
       const p = P.find(x=>x.name.indexOf(t[1]+".") === 0); if (!p) return;
       const okN = p.ok || (ha && p.sb_ok);
@@ -674,22 +760,38 @@ const LiveSource = {
     const pth = "출발지 → 방화벽 → 주 DNS";
     if (s.learning) banner("blue","평소 값 측정 중","켠 뒤 20초 동안은 평소 질문 수만 재고 탐지하지 않습니다.","");
     else if (st === "NORMAL" && V.phase === "fault") banner("crit","주 DNS에 질문 폭주 · 탐지 판정 중",`초당 ${fmt(L.qps)}건, 탐지 기준 ${fmt(thr)}건. 2번 연속 넘으면 사건으로 올립니다.`, pth);
-    else if (st === "NORMAL") banner("good","정상 · 이상 없음", (ha ? "주 DNS가 답하고, 예비 DNS는 대기합니다. " : "주 DNS 한 대가 답합니다 (예비 없음). ")+"2초마다 숫자를 읽고 이름 6개를 직접 조회합니다.", "사용자 → VPN → 주 DNS → 대문 → 도구");
+    else if (st === "NORMAL" && ft) ftBanner(ft);
+    else if (st === "NORMAL" && V.standby === "serving") banner("blue",
+      V.primary === "ok" ? "주 DNS 정상 · 일부 사용자는 예비 DNS 사용 중" : "주 DNS 응답 이상 · 예비 DNS가 대신 응답 중",
+      V.primary === "ok" ? `주 DNS에 닿지 못한 사용자의 질문을 예비 DNS가 받고 있습니다 (초당 ${SB.client_qps}건). 주 DNS 서버 자체는 정상입니다.`
+                         : `주 DNS 정상 조회 ${pOk}/${tot}. 예비 DNS가 질문을 받고 있습니다 (초당 ${SB.client_qps}건).`,
+      "주 DNS에 닿지 못한 사용자 → VPN → 예비 DNS → Nginx → 도구");
+    else if (st === "NORMAL") banner("good","정상 · 이상 없음", (ha ? "주 DNS가 답하고, 예비 DNS는 대기합니다. " : "주 DNS 한 대가 답합니다 (예비 없음). ")+`2초마다 숫자를 읽고 이름 ${tot}개를 직접 조회합니다.`, "사용자 → VPN → 주 DNS → Nginx → 도구");
     else if (st === "PENDING_APPROVAL" && quiet) banner("warn",`폭주가 ${s.quiet_sec}초째 멈춤 · 조치하지 않아도 됨`,"멈춘 서버를 제한하면 정상 질문만 막히므로 승인은 잠겼습니다. '사건 종료'를 누르면 조치 없이 끝납니다.","");
     else if (st === "PENDING_APPROVAL") banner(V.standby==="serving" ? "blue" : seen<tot ? uCls : "warn",
       ((s.analysis||{}).attack_ko || "폭주 탐지")+" · 승인 대기"+(V.standby==="serving" ? " · 예비 DNS가 대신 응답 중" : ""),
       `출처 후보: ${src.name} (${src.ip})`+(sq!=null ? ` · 지금 초당 ${fmt(sq)}건` : "")+` · 조치안: 이 출발지만 5분 ${A}`+(lq ? ` (초당 ${lq}건 넘는 질문만 버림)` : "")+" · 승인하면 실행", pth);
     else if (st === "PENDING_EXTEND") banner("warn",`폭주 계속 · ${A} 연장 승인 대기`,"연장은 5분씩, 처음부터 합쳐 최대 15분입니다.", pth);
     else if (st === "VERIFYING") banner("blue",`${A} 중 · 복구 확인 중 (${pass}/3)`,"3가지를 10초 동안 유지해야 통과합니다. 남은 "+mmss(B ? B.left_sec : 0)+".", pth);
-    else if (st === "RECOVERED") banner("good","복구 확인됨", (B ? `${B.name} ${A} 유지 · 남은 ${mmss(B.left_sec)} · ${blockedFlood ? "공격은 계속 들어오는 중(해제하면 다시 유입)" : "공격 멈춤"}. ` : "")+failTxt, "사용자 → VPN → 주 DNS → 대문 → 도구");
+    else if (st === "RECOVERED") banner("good","복구 확인됨", (B ? `${B.name} ${A} 유지 · 남은 ${mmss(B.left_sec)} · ${blockedFlood ? "공격은 계속 들어오는 중(해제하면 다시 유입)" : "공격 멈춤"}. ` : "")+failTxt, "사용자 → VPN → 주 DNS → Nginx → 도구");
     else banner("crit","사람 판단 필요", esc(s.need_reason), "");
-    $("phaseTag").textContent = s.state_ko || PHASE_TAG[V.phase];
+    $("phaseTag").textContent = ft ? (ftOn ? "전환 시험 중" : "전환 시험 끝") : (s.state_ko || PHASE_TAG[V.phase]);
 
     /* 4) 단추 */
-    $("desc").textContent = `관제 프로그램에 연결됨. '장애 생성'은 ${site.source.name || "출발지"}에서 미리 정한 공격 질문(최대 120초)만 시작합니다. 단추는 운영자 이름과 승인 코드가 있어야 동작합니다.`;
+    $("desc").textContent = `관제 프로그램에 연결됨. '장애 생성'은 ${site.source.name || "출발지"}에서 미리 정한 공격 질문(최대 120초)만 시작합니다.`
+      + (F ? ` '전환 시험'은 주 DNS가 관제 안 시험 사용자의 질문만 ${F.cut_sec}초 동안 버리게 해, 예비 DNS로 넘어가는지 봅니다. ${F.cut_sec}초 뒤 스스로 주 DNS로 돌아옵니다(운영 DNS와 팀원 PC는 그대로).` : "")
+      + " 단추는 운영자 이름과 승인 코드가 있어야 동작합니다.";
     $("ha").checked = ha; $("ha").disabled = true; $("scn").disabled = true;
     const pend = st === "PENDING_APPROVAL" || st === "PENDING_EXTEND";
-    $("bInject").disabled = !(st === "NORMAL" && s.can_inject && !s.learning && V.phase === "normal");
+    $("bInject").disabled = !(st === "NORMAL" && s.can_inject && !s.learning && V.phase === "normal" && !(F && F.running));
+    $("bInject").textContent = "장애 생성";
+    const fb = $("bFailover");
+    fb.style.display = F ? "" : "none";      /* 예비 DNS 없이 켠 관제에는 단추가 없음 */
+    if (F){
+      /* 시험 중에 누르면 버림을 바로 풀어 주 DNS로 돌아감. 안 눌러도 기한이 지나면 스스로 돌아감 */
+      fb.textContent = F.running ? (F.phase === "cut" ? `주 DNS로 바로 복귀 (남은 ${F.left_sec}초)` : "주 DNS로 복귀 확인 중") : `전환 시험 (예비 DNS로 ${F.cut_sec}초)`;
+      fb.disabled = !F.running && !(st === "NORMAL" && !s.learning && V.phase === "normal" && SB && SB.ok);
+    }
     $("bApprove").disabled = !((st === "PENDING_APPROVAL" && !quiet) || st === "PENDING_EXTEND");
     $("bApprove").textContent = st === "PENDING_EXTEND" ? "연장 승인" : "해결 (승인)";
     $("bStop").disabled = !s.can_inject;
@@ -731,6 +833,7 @@ const LiveSource = {
 };
 
 $("bInject").onclick=()=>source.inject(); $("bApprove").onclick=()=>source.approve();
+$("bFailover").onclick=()=>LiveSource.failover();
 $("bReset").onclick=()=>{ source.reset(); log("시연 초기화","처음 상태로 되돌렸습니다."); };
 ["bStop:stop_inject","bUnblock:unblock","bReject:reject","bClose:close"].forEach(x=>{ const [id,name]=x.split(":"); $(id).onclick=()=>LiveSource.act(name); });
 $("scn").onchange=e=>{ if (LIVE) return; V.scn=e.target.value; source.reset(); };

@@ -2,6 +2,7 @@
 
 - FakeWorld: VM 없이 돌리는 가짜 실험망 (시뮬레이터·시험용). 숫자는 모두 가짜다.
 - BindSource / SshBlocker / DnsProber: 실제 실험 DNS에서 읽고 바꾼다. 12-20 실험망에서 동작 확인.
+- FailoverClient / FakeTester: 전환 시험의 "시험 사용자" (12-22). 주 DNS에 먼저 묻고 답이 없으면 예비 DNS에 묻는다.
 
 모든 Source는 같은 모양으로 답한다.
   counters()          -> {"queries": 누적 쿼리 수, "nx": 누적 NXDOMAIN 응답 수}
@@ -15,6 +16,8 @@ import random
 import re
 import string
 import subprocess
+import threading
+import time
 import urllib.request
 
 from . import config, dnsproto
@@ -41,6 +44,8 @@ class FakeWorld:
             config.CONTROL: (5.0, 0.0),     # 정상 조회 확인(프로브)을 보내는 관제 VM
         })
         self.attacks = scenario.get("attacks", [])  # [{"ip", "start", "duration", "qps", "nx"}]
+        self.cut_until = 0.0     # 전환 시험: 이 시각까지 주 DNS가 시험 사용자의 질문만 버림
+        self.cut_dropped = 0     # 전환 시험으로 버려진 시험 질문 누적
         self.blocked = {}        # ip -> 만료 시각
         self.limited = {}        # ip -> (만료 시각, 초당 허용 쿼리 수)  속도 제한
         self.dropped = 0.0       # 차단으로 떨어진 쿼리 누적 (nft 카운터 역할)
@@ -217,6 +222,69 @@ class FakeBlocker:
         out.update({ip: int(exp - now) for ip, (exp, _) in self.world.limited.items() if exp > now})
         return out
 
+    def cut(self, sec: int) -> dict:
+        """전환 시험: 주 DNS가 시험 사용자의 질문만 sec초 동안 버린다 (가짜)."""
+        self.world.cut_until = self.world.clock.now() + sec
+        return {"ok": True, "packets": self.world.cut_dropped}
+
+    def uncut(self) -> dict:
+        self.world.cut_until = 0.0
+        return {"ok": True, "packets": self.world.cut_dropped}
+
+
+class FakeTester:
+    """가짜 시험 사용자 (시뮬레이터·시험용). 가상 시계로 1초에 한 번 이름을 묻는다고 치고 숫자만 만든다.
+    주 DNS가 시험 질문을 버리는 동안에는 예비 DNS가 답한 것으로 센다 (예비가 꺼져 있으면 실패)."""
+
+    def __init__(self, world: FakeWorld, standby=None):
+        self.world, self.standby = world, standby
+        self.end = None
+        self._reset()
+
+    def _reset(self):
+        self.st = {"total": 0, "via_primary": 0, "via_standby": 0, "failed": 0, "returned": 0,
+                   "switch_ms": None, "last": None, "error": None}
+
+    def start(self, seconds: float) -> None:
+        self._reset()
+        self.last_t = self.world.clock.now()
+        self.end = self.last_t + seconds
+
+    def stop(self) -> None:
+        if self.end is not None:
+            self._advance()
+            self.end = min(self.end, self.world.clock.now())
+
+    def _advance(self) -> None:
+        now = min(self.world.clock.now(), self.end)
+        st, names = self.st, config.PROBE_NAMES
+        while self.last_t + 1.0 <= now:
+            self.last_t += 1.0
+            name = names[st["total"] % len(names)]
+            st["total"] += 1
+            if self.last_t <= self.world.cut_until:
+                self.world.cut_dropped += 1
+                if self.standby is not None and not self.standby.down:
+                    self.standby.failover += 1          # 예비 DNS가 받은 질문으로 셈
+                    st["via_standby"] += 1
+                    ms = 1000 * config.FAILOVER_TIMEOUT_SEC + 3
+                    st["switch_ms"] = st["switch_ms"] or round(ms)
+                    st["last"] = {"name": name, "via": "standby", "ms": round(ms)}
+                else:
+                    st["failed"] += 1
+                    st["last"] = {"name": name, "via": "none", "ms": round(2000 * config.FAILOVER_TIMEOUT_SEC)}
+            else:
+                st["via_primary"] += 1
+                if st["via_standby"] or st["failed"]:
+                    st["returned"] += 1
+                st["last"] = {"name": name, "via": "primary", "ms": 3}
+
+    def stats(self) -> dict:
+        if self.end is None:
+            return {**self.st, "running": False}
+        self._advance()
+        return {**self.st, "running": self.world.clock.now() < self.end}
+
 
 class FakeInjector:
     """가짜 장애 주입기. 실제로는 server-ci 역할 VM의 flood (ci-role/)."""
@@ -349,6 +417,92 @@ class SshBlocker:
     def listed(self) -> dict:
         return {ip: int(s) for ip, s in
                 json.loads(_ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "list")).items()}
+
+    def cut(self, sec: int) -> dict:
+        """전환 시험: 주 DNS가 시험 사용자의 질문만 sec초 동안 버리게 한다.
+        대상 주소와 출발 포트는 주 DNS 쪽에 고정돼 있어 여기서 정하지 않는다 (명령에 주소를 넣을 수 없음)."""
+        return json.loads(_ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "cut %d" % int(sec)))
+
+    def uncut(self) -> dict:
+        """전환 시험을 바로 끝낸다. 이미 풀렸어도 성공으로 답한다."""
+        return json.loads(_ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "uncut"))
+
+
+class FailoverClient:
+    """전환 시험의 "시험 사용자" (12-22). DNS 주소를 두 개 아는 PC와 같은 순서로 이름을 묻는다:
+    주 DNS에 먼저 묻고, 정해진 시간(1초) 안에 답이 없으면 예비 DNS에 묻는다.
+    주 DNS로 가는 질문은 정해진 출발 포트로 보낸다 (시험 중에 주 DNS가 버리는 것은 이 포트의 질문뿐).
+    별도 스레드에서 돌고, start()에 준 시간이 지나면 스스로 멈춘다. 서버 설정은 아무것도 바꾸지 않는다."""
+
+    def __init__(self, primary: str, standby: str, names=None, sport=None, timeout=None, every=None,
+                 primary_port: int = 53, standby_port: int = 53):
+        self.primary, self.standby = primary, standby
+        self.names = list(names or config.PROBE_NAMES)
+        self.sport = config.FAILOVER_SPORT if sport is None else sport
+        self.timeout = config.FAILOVER_TIMEOUT_SEC if timeout is None else timeout
+        self.every = config.FAILOVER_EVERY_SEC if every is None else every
+        self.primary_port, self.standby_port = primary_port, standby_port   # 53이 아닌 값은 자동 시험에서만
+        self.lock = threading.Lock()
+        self.thread = None
+        self.halt = threading.Event()
+        self._reset()
+
+    def _reset(self):
+        self.st = {"total": 0, "via_primary": 0, "via_standby": 0, "failed": 0, "returned": 0,
+                   "switch_ms": None, "last": None, "error": None}
+
+    def lookup(self, name: str) -> dict:
+        """이름 하나를 PC처럼 묻는다. via = 답한 곳(primary / standby / none), ms = 처음 물은 때부터 답까지."""
+        t0 = time.monotonic()
+        r = dnsproto.query(self.primary, name, timeout=self.timeout, sport=self.sport, port=self.primary_port)
+        err = r["error"] if r["error"] not in (None, "timeout") else None    # 보내지도 못한 경우 (예: 출발 포트를 못 씀)
+        via = "primary"
+        if not r["ok"]:
+            r2 = dnsproto.query(self.standby, name, timeout=self.timeout, port=self.standby_port)
+            via = "standby" if r2["ok"] else "none"
+        return {"name": name, "via": via, "ms": round((time.monotonic() - t0) * 1000), "error": err}
+
+    def start(self, seconds: float) -> None:
+        self.stop()
+        with self.lock:
+            self._reset()
+        self.halt = threading.Event()
+        self.thread = threading.Thread(target=self._run, args=(seconds, self.halt), daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.halt.set()
+        if self.thread is not None and self.thread is not threading.current_thread():
+            self.thread.join(timeout=2 * self.timeout + 1)
+
+    def _run(self, seconds: float, halt: threading.Event) -> None:
+        end = time.monotonic() + seconds
+        i = 0
+        while not halt.is_set() and time.monotonic() < end:
+            t0 = time.monotonic()
+            res = self.lookup(self.names[i % len(self.names)])
+            i += 1
+            with self.lock:
+                st = self.st
+                st["total"] += 1
+                if res["via"] == "primary":
+                    st["via_primary"] += 1
+                    if st["via_standby"] or st["failed"]:
+                        st["returned"] += 1          # 예비로 넘어갔다가 주 DNS로 돌아온 뒤의 답
+                elif res["via"] == "standby":
+                    st["via_standby"] += 1
+                    if st["switch_ms"] is None:
+                        st["switch_ms"] = res["ms"]  # 처음 넘어갈 때 걸린 시간 (주 DNS를 기다린 시간 + 예비의 응답 시간)
+                else:
+                    st["failed"] += 1
+                st["last"] = {"name": res["name"], "via": res["via"], "ms": res["ms"]}
+                if res["error"]:
+                    st["error"] = str(res["error"])[:120]
+            halt.wait(max(0.0, self.every - (time.monotonic() - t0)))
+
+    def stats(self) -> dict:
+        with self.lock:
+            return {**self.st, "running": self.thread is not None and self.thread.is_alive()}
 
 
 class SshInjector:

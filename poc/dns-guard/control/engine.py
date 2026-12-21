@@ -13,6 +13,8 @@
   NEEDS_OPERATOR    실행할 대응안 없음 / 사람이 거부 / 복구 확인 실패 → 사람이 판단
 
 승인 대기 중 폭주가 10초 넘게 멈추면 승인은 거절하고(멈춘 서버를 막지 않음), 사람이 '사건 종료'로 끝낸다.
+전환 시험(12-22): 평소 상태에서 사람이 단추를 누르면, 주 DNS가 관제 안 "시험 사용자"의 질문만 잠깐 버리고
+시험 사용자가 예비 DNS로 넘어가 답을 받는지 숫자로 본다. 사건이 아니라서 상태는 NORMAL 그대로다.
 사건이 끝나면 기록에서 사실 표를 뽑고, AI가 있으면 인계 메모 초안을 쓰게 한다 (memo.py).
 """
 from __future__ import annotations
@@ -38,9 +40,10 @@ STATE_KO = {
 
 
 class Engine:
-    def __init__(self, clock, source, blocker, ai, audit, injector=None, cfg=config, standby=None):
+    def __init__(self, clock, source, blocker, ai, audit, injector=None, cfg=config, standby=None, tester=None):
         """clock·source·blocker·ai·injector는 바꿔 끼울 수 있다: 실제(main.py) 또는 가짜(sim.py, 시험).
-        standby: 예비 DNS 읽기(sources.StandbySource / FakeStandby). None이면 예비 없음(한 대 구조)."""
+        standby: 예비 DNS 읽기(sources.StandbySource / FakeStandby). None이면 예비 없음(한 대 구조).
+        tester: 전환 시험의 시험 사용자(sources.FailoverClient / FakeTester). None이면 전환 시험 단추 없음."""
         self.clock, self.source, self.blocker, self.ai = clock, source, blocker, ai
         self.ai_on = getattr(ai, "name", "") != "off"   # --no-ai: AI를 부르지도, 화면·기록에 AI 줄을 남기지도 않음 (12-21 AI 보류 결정)
         self.audit, self.injector, self.cfg = audit, injector, cfg
@@ -60,6 +63,9 @@ class Engine:
         # 이름 조회가 하나라도 실패한 시간(초). single = 주 DNS만 쓰는 PC, ha = 주·예비를 둘 다 적어 둔 PC
         self.impact = {"single_sec": 0.0, "ha_sec": 0.0}
         self.impact_fresh = True           # 다음 실패가 시작되면 0부터 다시 센다 (사건이 끝났거나 장애를 새로 주입함)
+        # 전환 시험 (12-22): 진행 중이거나 마지막으로 끝난 시험 한 건. 탐지·대응 판단에는 쓰지 않는다
+        self.tester = tester
+        self.ft = None
         self.last_tick = None
         # 사건이 끝난 뒤 사실 표 + AI 인계 메모 초안. 다음 사건이 바로 시작돼도 지우지 않고 끝까지 받는다
         self.memo = None
@@ -116,6 +122,7 @@ class Engine:
             self.hits_hist.append((now, hits))
             sb = self._read_standby(now, probes)
             self._count_impact(now, probes, sb)
+            self._on_failover(now)
             stats = self.det.update(now, counters)
             j = self.det.judge(stats, learn=(self.state == "NORMAL"))
             self._poll_ai(now)
@@ -166,12 +173,14 @@ class Engine:
             self.ev("STANDBY_DOWN", {"ip": ip, "probe_ok": cur["probe_ok"]})
         elif prev and not prev["ok"] and cur["ok"]:
             self.ev("STANDBY_UP", {"ip": ip, "probe_ok": cur["probe_ok"]})
+        # 전환 시험 중(끝난 직후 포함)에 들어온 질문은 시험 사용자의 것이라고 기록에 적는다
+        test = bool(self.ft and (self.ft["running"] or now - (self.ft["ended"] or 0) < 2 * self.cfg.WINDOW_SEC))
         if cur["serving"] and not prev.get("serving"):
             self.sb_serving_since = now
-            self.ev("STANDBY_SERVING", {"ip": ip, "client_qps": cur["client_qps"],
+            self.ev("STANDBY_SERVING", {"ip": ip, "client_qps": cur["client_qps"], "test": test,
                                         "primary_probe_ok": "%d/%d" % (sum(1 for p in probes if p["ok"]), len(probes))})
         elif prev.get("serving") and not cur["serving"]:
-            self.ev("STANDBY_IDLE", {"ip": ip, "served_sec": round(now - (self.sb_serving_since or now))})
+            self.ev("STANDBY_IDLE", {"ip": ip, "served_sec": round(now - (self.sb_serving_since or now)), "test": test})
         self.sb = cur
         return cur
 
@@ -334,7 +343,7 @@ class Engine:
             res = self.injector.start()
             self.impact = {"single_sec": 0.0, "ha_sec": 0.0}   # 새 시연: 실패 시간을 0부터
             self.impact_fresh = True
-            self.ev("INJECT", {"scenario": "server-ci 역할 랜덤 서브도메인 공격", "max_sec": 120,
+            self.ev("INJECT", {"scenario": "%s의 랜덤 서브도메인 공격" % config.host_name(config.CI_ROLE), "max_sec": 120,
                                "target": config.LAB_DNS}, actor=operator)
             return res
 
@@ -346,6 +355,98 @@ class Engine:
             res = self.injector.stop()
             self.ev("INJECT_STOP", {}, actor=operator)
             return res
+
+    # ---- 전환 시험 (예비 DNS로 넘어가는지 실제로 확인) ----
+    def failover_test(self, operator: str) -> dict:
+        """전환 시험 단추: 주 DNS가 시험 사용자의 질문만 잠깐 버리게 하고, 시험 사용자를 돌린다.
+        운영 DNS는 멈추지 않는다. 버리는 대상(관제 주소 + 시험용 출발 포트)은 주 DNS 쪽에 고정돼 있다."""
+        with self.lock:
+            now = self.clock.now()
+            if not self.tester or not self.standby or not hasattr(self.blocker, "cut"):
+                return {"ok": False, "error": "전환 시험을 쓸 수 없음 (예비 DNS 없이 켬)"}
+            if self.ft and self.ft["running"]:
+                return {"ok": False, "error": "전환 시험이 이미 진행 중"}
+            if self.state != "NORMAL" or self.det.learning(now):
+                return {"ok": False, "error": "평소 상태에서만 (사건 처리 중이거나 평소 값 측정 중이면 잠시 뒤)"}
+            if not (self.sb and self.sb["ok"]):
+                return {"ok": False, "error": "예비 DNS가 응답하지 않아 시험하지 않음"}
+            cut, tail = int(self.cfg.FAILOVER_CUT_SEC), int(self.cfg.FAILOVER_TAIL_SEC)
+            try:
+                res = self.blocker.cut(cut)
+            except Exception as exc:
+                self.ev("FAILOVER_ERROR", {"error": "주 DNS에 시험 명령 실패: " + str(exc)[:160]}, actor=operator)
+                return {"ok": False, "error": "주 DNS에 시험 명령 실패"}
+            self.tester.start(cut + tail)
+            self.ft = {"running": True, "started": now, "cut_until": now + cut, "end": now + cut + tail,
+                       "cut_sec": cut, "hits0": res.get("packets"), "switched": False, "returned": False,
+                       "stats": self.tester.stats(), "ended": None, "dropped": None, "why": None}
+            self.ev("FAILOVER_TEST", {"primary": config.LAB_DNS, "standby": self.cfg.STANDBY_DNS, "cut_sec": cut,
+                                      "sport": self.cfg.FAILOVER_SPORT,
+                                      "timeout_sec": self.cfg.FAILOVER_TIMEOUT_SEC}, actor=operator)
+            return {"ok": True}
+
+    def failover_stop(self, operator: str) -> dict:
+        """시험 중에 누르는 "주 DNS로 바로 복귀" 단추: 주 DNS의 버림을 바로 풀고 시험을 끝낸다 (예비로 계속 가는 것이 아님)."""
+        with self.lock:
+            if not (self.ft and self.ft["running"]):
+                return {"ok": False, "error": "진행 중인 전환 시험 없음"}
+            self._finish_failover(self.clock.now(), "사람이 바로 복귀시킴", actor=operator)
+            return {"ok": True}
+
+    def _on_failover(self, now):
+        """2초마다: 시험 사용자의 결과를 읽어 넘어감·복귀를 기록하고, 다 됐으면 끝낸다."""
+        ft = self.ft
+        if not ft or not ft["running"]:
+            return
+        st = ft["stats"] = self.tester.stats()
+        if not ft["switched"] and st["via_standby"] > 0:
+            ft["switched"] = True
+            self.ev("FAILOVER_SWITCHED", {"standby": self.cfg.STANDBY_DNS, "switch_ms": st["switch_ms"],
+                                          "timeout_sec": self.cfg.FAILOVER_TIMEOUT_SEC})
+        if not ft["returned"] and st["returned"] > 0:
+            ft["returned"] = True
+            self.ev("FAILOVER_RETURNED", {"primary": config.LAB_DNS, "after_sec": round(now - ft["started"])})
+        if st["returned"] >= 3:
+            self._finish_failover(now, "주 DNS로 복귀 확인")
+        elif now >= ft["end"] or not st["running"]:
+            self._finish_failover(now, "시험 시간 끝")
+
+    def _finish_failover(self, now, why, actor="system"):
+        """시험 사용자를 멈추고, 주 DNS의 버림이 남아 있으면 풀고, 결과 한 줄을 남긴다."""
+        ft = self.ft
+        self.tester.stop()
+        st = self.tester.stats()
+        dropped = None
+        try:
+            res = self.blocker.uncut()          # 기한이 지나 이미 풀렸어도 성공으로 답함
+            if res.get("packets") is not None and ft["hits0"] is not None:
+                dropped = max(0, int(res["packets"]) - int(ft["hits0"]))
+        except Exception as exc:
+            self.ev("FAILOVER_ERROR", {"error": "주 DNS의 버림 해제 확인 실패 (기한이 지나면 스스로 풀림): " + str(exc)[:120]})
+        ft.update(running=False, ended=now, stats=st, dropped=dropped, why=why)
+        self.ev("FAILOVER_DONE", {"total": st["total"], "via_standby": st["via_standby"], "via_primary": st["via_primary"],
+                                  "failed": st["failed"], "switch_ms": st["switch_ms"], "returned": st["returned"] > 0,
+                                  "dropped": dropped, "sec": round(now - ft["started"]), "why": why,
+                                  "error": st.get("error")}, actor=actor)
+
+    def _failover_view(self, now):
+        """화면용 전환 시험 상태. 시험 사용자가 없으면 None (단추를 숨김)."""
+        if not self.tester or not self.standby:
+            return None
+        ft = self.ft
+        view = {"running": False, "cut_sec": int(self.cfg.FAILOVER_CUT_SEC), "sport": self.cfg.FAILOVER_SPORT,
+                "timeout_sec": self.cfg.FAILOVER_TIMEOUT_SEC}
+        if not ft:
+            return view
+        st = self.tester.stats() if ft["running"] else ft["stats"]
+        left = max(0, round(ft["cut_until"] - now))
+        view.update(running=ft["running"], started=ft["started"], ended=ft["ended"],
+                    phase=None if not ft["running"] else "cut" if left > 0 and not st["returned"] else "return",
+                    left_sec=left if ft["running"] else 0,
+                    total=st["total"], via_primary=st["via_primary"], via_standby=st["via_standby"],
+                    failed=st["failed"], returned=st["returned"], switch_ms=st["switch_ms"], last=st["last"],
+                    error=st.get("error"), dropped=ft["dropped"], why=ft["why"])
+        return view
 
     # ---- 차단 ----
     def _do_block(self, now, operator):
@@ -571,6 +672,7 @@ class Engine:
                 "impact": {k: round(v, 1) for k, v in self.impact.items()},
                 "site": {"primary": {"ip": config.LAB_DNS, "name": config.host_name(config.LAB_DNS)},
                          "source": {"ip": config.CI_ROLE, "name": config.host_name(config.CI_ROLE)}},
+                "failover": self._failover_view(now),      # 전환 시험 (12-22). 시험 사용자가 없으면 None
             }
 
     def run(self, stop: threading.Event, until: float | None = None) -> None:

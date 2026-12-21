@@ -43,7 +43,7 @@ def checks(blocked_ip: str, hits_before: int, hits_now: int, src_counts: dict,
               stats["nx_rate"] if stats else -1, nx_limit,
               ("%.0fms" % avg_ms) if avg_ms is not None else "없음")}
 
-    # ③ 정상 조회 확인(프로브): 내부 도메인 6개를 직접 조회해 성공한 비율
+    # ③ 정상 조회 확인(프로브): 내부 도메인(config.PROBE_NAMES)을 직접 조회해 성공한 비율
     rate = len(oks) / len(probes) if probes else 0.0
     c3 = {"id": 3, "name": "정상 조회 확인 (내부 도메인)", "ok": rate >= cfg.PROBE_OK_MIN,
           "note": "%d/%d 성공" % (len(oks), len(probes))}

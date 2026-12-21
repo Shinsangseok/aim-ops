@@ -60,6 +60,61 @@ class LabCmdTest(unittest.TestCase):
         self.assertIn("초당", self.deny("limit", "10.10.10.20", "300", "999"))
         self.assertIn("초당", self.deny("limit", "10.10.10.20", "300", "50;id"))
 
+    def test_cut_takes_no_address(self):
+        """전환 시험 명령: 주소를 인자로 받지 않고, 시간만 1~60초로 받는다."""
+        self.assertIn("허용되지", self.deny("cut"))
+        self.assertIn("허용되지", self.deny("cut", "10.10.2.16", "30"))      # 주소를 넣으면 명령 자체가 거부
+        self.assertIn("허용되지", self.deny("uncut", "10.10.2.16"))
+        self.assertIn("시험 시간", self.deny("cut", "0"))
+        self.assertIn("시험 시간", self.deny("cut", "61"))
+        self.assertIn("시험 시간", self.deny("cut", "5;reboot"))
+        CMD.TEST_CLIENT_FILE = os.path.join(tempfile.mkdtemp(), "none")
+        self.assertIn("주소 파일 없음", self.deny("cut", "30"))               # 설치 때 적어 둔 파일이 없으면 거부
+        self.assertIn("주소 파일 없음", self.deny("uncut"))
+        with open(CMD.TEST_CLIENT_FILE, "w") as f:
+            f.write("10.10.2.60; rm -rf /\n")
+        self.assertIn("형식", self.deny("cut", "30"))
+
+    def test_cut_port_matches_control_and_rule_file(self):
+        from control import config
+        self.assertEqual(CMD.TEST_SPORT, config.FAILOVER_SPORT)              # 관제와 주 DNS가 같은 출발 포트를 씀
+        self.assertLessEqual(config.FAILOVER_CUT_SEC, CMD.MAX_CUT_SEC)
+        self.assertTrue(1024 < CMD.TEST_SPORT < 32768)                       # 다른 프로그램이 자동으로 받는 포트 범위 밖
+        with open(os.path.join(HERE, "lab-dns", "dnsguard.nft"), encoding="utf-8") as f:
+            self.assertIn("ip saddr @testcut udp sport %d udp dport 53 counter drop" % CMD.TEST_SPORT, f.read())
+
+    def test_cut_drops_are_not_counted_as_attack_drops(self):
+        """전환 시험으로 버린 질문은 공격 대응 숫자(hits)에 섞이지 않는다. nft 출력은 1.0.9에서 받은 모양."""
+        table = {"nftables": [
+            {"rule": {"chain": "input", "expr": [
+                {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": "@blocklist"}},
+                {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}}, "right": 53}},
+                {"counter": {"packets": 7, "bytes": 400}}, {"drop": None}]}},
+            {"rule": {"chain": "ratelimit", "expr": [
+                {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}}, "right": 53}},
+                {"limit": {"rate": 50, "burst": 50, "per": "second", "inv": True}},
+                {"counter": {"packets": 100, "bytes": 6000}}, {"drop": None}]}},
+            {"rule": {"chain": "input", "expr": [
+                {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": "@testcut"}},
+                {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "sport"}}, "right": 20053}},
+                {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}}, "right": 53}},
+                {"counter": {"packets": 30, "bytes": 1800}}, {"drop": None}]}},
+        ]}
+
+        class R:
+            returncode, stdout, stderr = 0, json.dumps(table), ""
+        orig = CMD.nft
+        CMD.nft = lambda *a: R
+        try:
+            buf = io.StringIO()
+            os.environ["SSH_ORIGINAL_COMMAND"] = "hits"
+            with redirect_stdout(buf):
+                CMD.main()
+            self.assertEqual(json.loads(buf.getvalue()), {"packets": 107})
+            self.assertEqual(CMD.testcut_hits(), 30)
+        finally:
+            CMD.nft = orig
+
     def test_sources_parse(self):
         now = datetime.now()
         old = datetime.fromtimestamp(time.time() - 120)
@@ -131,3 +186,71 @@ class HaPageTest(unittest.TestCase):
         text = page.decode("utf-8")
         self.assertIn("LiveSource", text)
         self.assertIn("/api/state", text)
+
+
+class FailoverClientTest(unittest.TestCase):
+    """시험 사용자(실제 UDP): 주 DNS가 답하지 않으면 예비에 묻고, 주 DNS가 다시 답하면 돌아오는지. 가짜 DNS 두 대(127.0.0.1)."""
+
+    def test_asks_standby_when_primary_is_silent_and_comes_back(self):
+        from control.sources import FailoverClient
+        prim = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        prim.bind(("127.0.0.1", 0))
+        stby = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        stby.bind(("127.0.0.1", 0))
+        free = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        free.bind(("127.0.0.1", 0))
+        sport = free.getsockname()[1]
+        free.close()
+        silent = threading.Event()
+        silent.set()                       # 처음에는 주 DNS가 답하지 않음 (시험 중)
+        seen = {"prim_ports": set(), "stby": 0}
+        stop = threading.Event()
+
+        def answer(sock, data, addr):      # 주소 하나를 담은 정상 답
+            body = data[12:]
+            rr = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes([10, 10, 2, 12])
+            sock.sendto(data[:2] + struct.pack(">HHHHH", 0x8180, 1, 1, 0, 0) + body + rr, addr)
+
+        def serve(sock, is_primary):
+            sock.settimeout(0.05)
+            while not stop.is_set():
+                try:
+                    data, addr = sock.recvfrom(512)
+                except socket.timeout:
+                    continue
+                if is_primary:
+                    seen["prim_ports"].add(addr[1])
+                    if silent.is_set():
+                        continue
+                else:
+                    seen["stby"] += 1
+                answer(sock, data, addr)
+
+        for sock, flag in ((prim, True), (stby, False)):
+            threading.Thread(target=serve, args=(sock, flag), daemon=True).start()
+        c = FailoverClient("127.0.0.1", "127.0.0.1", sport=sport, timeout=0.2, every=0.05,
+                           primary_port=prim.getsockname()[1], standby_port=stby.getsockname()[1])
+        try:
+            c.start(4.0)
+            time.sleep(1.0)
+            st = c.stats()
+            self.assertTrue(st["running"])
+            self.assertGreaterEqual(st["via_standby"], 2)          # 주 DNS가 답이 없는 동안 예비가 답함
+            self.assertEqual(st["via_primary"], 0)
+            self.assertEqual(st["failed"], 0)
+            self.assertGreaterEqual(st["switch_ms"], 200)          # 주 DNS를 기다린 시간(0.2초)이 들어 있음
+            silent.clear()                                         # 주 DNS가 다시 답함 (시험 끝)
+            time.sleep(0.6)
+            st = c.stats()
+            self.assertGreaterEqual(st["returned"], 2)             # 주 DNS로 돌아옴
+            self.assertEqual(st["last"]["via"], "primary")
+            self.assertEqual(seen["prim_ports"], {sport})          # 주 DNS로는 정해진 출발 포트로만 보냄
+            self.assertEqual(seen["stby"], st["via_standby"])
+            c.stop()
+            self.assertFalse(c.stats()["running"])
+        finally:
+            c.stop()
+            stop.set()
+            time.sleep(0.1)
+            prim.close()
+            stby.close()

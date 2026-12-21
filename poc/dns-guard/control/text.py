@@ -12,6 +12,8 @@ KIND_KO = {
     "APPROVE_REFUSED": "늦은 승인 거절",
     "STANDBY_SERVING": "예비 DNS가 대신 응답", "STANDBY_IDLE": "예비 DNS 대기로 복귀",
     "STANDBY_DOWN": "예비 DNS 응답 없음", "STANDBY_UP": "예비 DNS 응답 회복", "SUMMARY": "사건 사실 표", "MEMO_RESULT": "AI 인계 메모 초안",
+    "FAILOVER_TEST": "전환 시험 시작", "FAILOVER_SWITCHED": "시험 사용자가 예비 DNS로 넘어감",
+    "FAILOVER_RETURNED": "시험 사용자가 주 DNS로 복귀", "FAILOVER_DONE": "전환 시험 끝", "FAILOVER_ERROR": "전환 시험 오류",
 }
 
 ACT_KO = {"BLOCK_SRC": "차단", "LIMIT_SRC": "속도 제한"}   # 대응 이름 (화면·기록·사실 표 공용)
@@ -80,13 +82,37 @@ def describe(e: dict) -> str:
                 s += " (폭주가 아직 계속됨 → 다시 탐지될 수 있음)"
         return s
     if k == "STANDBY_SERVING":
-        return "예비 DNS(%s)에 사용자 쿼리가 초당 %.1f건 들어옴 (그때 주 DNS 정상 조회 %s)" % (d["ip"], d["client_qps"], d["primary_probe_ok"])
+        who = "전환 시험의 시험 사용자 질문이" if d.get("test") else "사용자 쿼리가"
+        return "예비 DNS(%s)에 %s 초당 %.1f건 들어옴 (그때 주 DNS 정상 조회 %s)" % (d["ip"], who, d["client_qps"], d["primary_probe_ok"])
     if k == "STANDBY_IDLE":
-        return "예비 DNS(%s)에 들어오던 사용자 쿼리가 멈춤 (약 %d초 동안 대신 응답)" % (d["ip"], d["served_sec"])
+        who = "전환 시험의 시험 사용자 질문이" if d.get("test") else "사용자 쿼리가"
+        return "예비 DNS(%s)에 들어오던 %s 멈춤 (약 %d초 동안 대신 응답)" % (d["ip"], who, d["served_sec"])
     if k in ("STANDBY_DOWN", "STANDBY_UP"):
         return "예비 DNS(%s) 정상 조회 확인 %s" % (d["ip"], d["probe_ok"])
     if k == "CLOSED_BY_OPERATOR":
         return d["note"]
+    if k == "FAILOVER_TEST":
+        return ("주 DNS(%s)가 관제 안 시험 사용자의 질문만 %d초 동안 버림 (출발 포트 %d). "
+                "운영 DNS는 그대로 돌고 다른 사용자는 영향 없음" % (d["primary"], d["cut_sec"], d["sport"]))
+    if k == "FAILOVER_SWITCHED":
+        s = "주 DNS가 %g초 안에 답하지 않아 예비 DNS(%s)에 물어 답을 받음" % (d["timeout_sec"], d["standby"])
+        if d.get("switch_ms") is not None:
+            s += " (처음 물은 때부터 %.1f초)" % (d["switch_ms"] / 1000.0)
+        return s
+    if k == "FAILOVER_RETURNED":
+        return "주 DNS(%s)가 시험 사용자에게 다시 답함 (시험 시작 %d초 뒤)" % (d["primary"], d["after_sec"])
+    if k == "FAILOVER_DONE":
+        s = "%s · 시험 사용자 조회 %d건: 예비 DNS 응답 %d건, 주 DNS 응답 %d건, 실패 %d건" % (
+            d["why"], d["total"], d["via_standby"], d["via_primary"], d["failed"])
+        if d.get("switch_ms") is not None:
+            s += " · 처음 넘어갈 때 %.1f초" % (d["switch_ms"] / 1000.0)
+        if d.get("dropped") is not None:
+            s += " · 주 DNS가 버린 시험 질문 %d건" % d["dropped"]
+        if d.get("error"):
+            s += " · 오류: %s" % d["error"]
+        return s
+    if k == "FAILOVER_ERROR":
+        return d["error"]
     if k == "APPROVE_REFUSED":
         return d["reason"]
     if k == "SUMMARY":

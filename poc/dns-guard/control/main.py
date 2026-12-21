@@ -19,7 +19,7 @@ from . import config, web
 from .audit import Audit
 from .clock import RealClock
 from .engine import Engine
-from .sources import BindSource, SshBlocker, SshInjector, StandbySource, _is_ipv4
+from .sources import BindSource, FailoverClient, SshBlocker, SshInjector, StandbySource, _is_ipv4
 
 
 def main():
@@ -28,7 +28,8 @@ def main():
     ap.add_argument("--no-ai", action="store_true")
     ap.add_argument("--no-inject", action="store_true", help="화면의 '장애 발생' 버튼을 없앰")
     ap.add_argument("--block", action="store_true", help="속도 제한(기본) 대신 완전 차단으로")
-    ap.add_argument("--standby", metavar="주소", help="예비 DNS 주소. 정상 조회 확인과 받은 쿼리 수를 함께 봄 (보기만 함)")
+    ap.add_argument("--standby", metavar="주소", help="예비 DNS 주소. 정상 조회 확인과 받은 쿼리 수를 함께 봄 (보기만 함). "
+                                                    "화면의 '전환 시험' 단추도 이때 켜짐")
     a = ap.parse_args()
     over = {}
     if a.block:
@@ -53,7 +54,8 @@ def main():
     })
     eng = Engine(clock, BindSource(), SshBlocker(), aim, audit,
                  injector=None if a.no_inject else SshInjector(), cfg=cfg,
-                 standby=StandbySource(a.standby) if a.standby else None)
+                 standby=StandbySource(a.standby) if a.standby else None,
+                 tester=FailoverClient(config.LAB_DNS, a.standby) if a.standby else None)
     srv = web.serve(eng, banner=config.SITE_BANNER)
     stop = threading.Event()
     try:

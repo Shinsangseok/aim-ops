@@ -206,7 +206,8 @@ class StandbyTest(unittest.TestCase):
         self.assertLess(k.index("STANDBY_SERVING"), k.index("BLOCKED"))    # 승인을 기다리는 동안 예비가 받음
         self.assertLess(k.index("BLOCKED"), k.index("STANDBY_IDLE"))       # 속도 제한 뒤 대기로 돌아감
         snap = eng.snapshot()
-        self.assertEqual(snap["standby"]["probe_ok"], "6/6")
+        n = len(config.PROBE_NAMES)
+        self.assertEqual(snap["standby"]["probe_ok"], "%d/%d" % (n, n))
         self.assertFalse(snap["standby"]["serving"])
         self.assertGreater(snap["impact"]["single_sec"], 0)      # 주 DNS만 쓰는 PC는 실패를 겪음
         self.assertEqual(snap["impact"]["ha_sec"], 0)            # 두 DNS를 쓰는 PC는 겪지 않음
@@ -238,3 +239,114 @@ class StandbyTest(unittest.TestCase):
         self.assertFalse(snap["standby"]["ok"])
         self.assertIsNone(snap["standby"]["client_qps"])
         self.assertEqual(snap["impact"]["single_sec"], snap["impact"]["ha_sec"])   # 예비도 답이 없으면 차이가 없음
+
+
+def quiet_engine(case, standby=True, down=False):
+    """공격이 없는 가짜 실험망 + (선택) 가짜 예비 DNS와 가짜 시험 사용자. 전환 시험만 따로 볼 때 쓴다."""
+    from control.ai import NoAI
+    from control.audit import Audit
+    from control.clock import SimClock
+    from control.engine import Engine
+    from control.sources import FakeBlocker, FakeInjector, FakeStandby, FakeTester, FakeWorld
+    clock = SimClock()
+    world = FakeWorld(clock, {"attacks": []})
+    cfg = config.Override(STANDBY_DNS=sim.FAKE_STANDBY) if standby else config
+    audit = Audit(os.path.join(case.tmp, "ft.sqlite"), os.path.join(case.tmp, "ft.jsonl"), {"run_id": "ft"})
+    case.addCleanup(audit.close)
+    sb = FakeStandby(world, down=down) if standby else None
+    eng = Engine(clock, world, FakeBlocker(world), NoAI(), audit, injector=FakeInjector(world), cfg=cfg,
+                 standby=sb, tester=FakeTester(world, sb) if standby else None)
+    return eng, clock, world
+
+
+def run_for(eng, clock, sec):
+    end = clock.now() + sec
+    while clock.now() < end:
+        eng.tick()
+        clock.sleep(config.POLL_SEC)
+
+
+class FailoverTestTest(unittest.TestCase):
+    """지도 화면의 '전환 시험' 단추 (12-22, 가짜 숫자): 주 DNS가 시험 사용자의 질문만 버리면 예비 DNS가 받는지."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_switches_to_standby_then_returns(self):
+        eng, clock, world = quiet_engine(self)
+        run_for(eng, clock, 30)                                   # 평소 값 측정(20초)이 끝난 뒤
+        self.assertFalse(eng.snapshot()["failover"]["running"])
+        self.assertTrue(eng.failover_test("op")["ok"])
+        run_for(eng, clock, 6)
+        view = eng.snapshot()["failover"]
+        self.assertTrue(view["running"])
+        self.assertEqual(view["phase"], "cut")
+        self.assertGreater(view["via_standby"], 0)                # 시험 중에는 예비 DNS가 답함
+        self.assertEqual(view["via_primary"], 0)
+        run_for(eng, clock, 60)
+        k = kinds(eng)
+        order = ["FAILOVER_TEST", "FAILOVER_SWITCHED", "STANDBY_SERVING", "FAILOVER_RETURNED", "FAILOVER_DONE", "STANDBY_IDLE"]
+        idx = [k.index(x) for x in order]
+        self.assertEqual(idx, sorted(idx))
+        done = next(e for e in eng.audit.events if e["kind"] == "FAILOVER_DONE")["data"]
+        self.assertEqual(done["failed"], 0)                       # 한 건도 실패하지 않고 넘어감
+        self.assertGreaterEqual(done["via_standby"], config.FAILOVER_CUT_SEC - 2)
+        self.assertEqual(done["dropped"], done["via_standby"])    # 주 DNS가 버린 수 = 예비가 대신 답한 수
+        self.assertTrue(done["returned"])
+        self.assertGreaterEqual(done["switch_ms"], 1000 * config.FAILOVER_TIMEOUT_SEC)
+        # 운영 쪽 숫자는 그대로: 사건으로 올라가지 않고, 공격 대응 숫자·이름 조회 실패 시간도 0
+        self.assertNotIn("DETECTED", k)
+        self.assertEqual(eng.state, "NORMAL")
+        self.assertEqual(eng.blocker.hits(), 0)
+        self.assertEqual(eng.snapshot()["impact"]["single_sec"], 0)
+        self.assertEqual(world.cut_until, 0.0)                    # 끝나면 주 DNS의 버림이 남지 않음
+        view = eng.snapshot()["failover"]
+        self.assertFalse(view["running"])
+        self.assertEqual(view["via_standby"], done["via_standby"])  # 끝난 뒤에도 마지막 결과를 화면에 줌
+
+    def test_refused_when_it_should_not_run(self):
+        eng, clock, _ = quiet_engine(self, standby=False)
+        run_for(eng, clock, 30)
+        self.assertIsNone(eng.snapshot()["failover"])             # 예비 없이 켜면 단추 자체가 없음
+        self.assertIn("예비 DNS 없이", eng.failover_test("op")["error"])
+
+        eng, clock, _ = quiet_engine(self)
+        run_for(eng, clock, 4)
+        self.assertIn("평소 상태", eng.failover_test("op")["error"])      # 평소 값 측정 중
+        run_for(eng, clock, 30)
+        self.assertTrue(eng.failover_test("op")["ok"])
+        self.assertIn("이미 진행 중", eng.failover_test("op")["error"])   # 두 번 누름
+
+        eng, clock, _ = quiet_engine(self, down=True)
+        run_for(eng, clock, 30)
+        self.assertIn("예비 DNS가 응답하지", eng.failover_test("op")["error"])   # 예비가 꺼져 있으면 시작하지 않음
+        self.assertNotIn("FAILOVER_TEST", kinds(eng))
+
+        eng = sim.run_scenario("reject", self.tmp, quiet=True, no_ai=True, standby=True)
+        self.assertEqual(eng.state, "NEEDS_OPERATOR")
+        self.assertIn("평소 상태", eng.failover_test("op")["error"])      # 사건 처리 중
+
+    def test_stop_button_ends_it_at_once(self):
+        eng, clock, world = quiet_engine(self)
+        run_for(eng, clock, 30)
+        self.assertFalse(eng.failover_stop("op")["ok"])           # 진행 중인 시험이 없으면 거절
+        eng.failover_test("op")
+        run_for(eng, clock, 6)
+        self.assertGreater(world.cut_until, clock.now())
+        self.assertTrue(eng.failover_stop("op")["ok"])
+        self.assertEqual(world.cut_until, 0.0)                    # 주 DNS의 버림이 바로 풀림
+        done = next(e for e in eng.audit.events if e["kind"] == "FAILOVER_DONE")
+        self.assertEqual(done["data"]["why"], "사람이 바로 복귀시킴")
+        self.assertEqual(done["actor"], "op")
+        self.assertFalse(eng.snapshot()["failover"]["running"])
+
+    def test_cut_command_failure_starts_nothing(self):
+        eng, clock, _ = quiet_engine(self)
+        run_for(eng, clock, 30)
+
+        def boom(sec):
+            raise RuntimeError("ssh cut 실패")
+        eng.blocker.cut = boom
+        self.assertFalse(eng.failover_test("op")["ok"])
+        self.assertIn("FAILOVER_ERROR", kinds(eng))
+        self.assertFalse(eng.snapshot()["failover"]["running"])   # 시험 사용자를 돌리지 않음

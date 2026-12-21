@@ -46,6 +46,17 @@ STANDBY_DNS = None            # 예비 DNS 주소. None이면 예비 없음(한 
 STANDBY_STATS_PORT = 8053     # 예비 DNS의 BIND 통계 포트. 못 읽으면 받은 쿼리 수 없이 정상 조회 확인만 함
 STANDBY_SERVING_QPS = 0.3     # 관제의 확인 조회를 뺀 쿼리가 초당 이만큼 이상이면 "예비가 대신 응답 중" [제안값: 발표자 PC 한 대 기준]
 
+# ---- 전환 시험 (12-22, 지도 화면의 "전환 시험" 단추) ----
+# 관제 서버 안의 "시험 사용자"가 DNS 주소를 두 개 아는 PC와 같은 순서로 이름을 묻는다:
+#   주 DNS에 먼저 묻고, FAILOVER_TIMEOUT_SEC 안에 답이 없으면 예비 DNS에 묻는다.
+# 단추를 누르면 주 DNS가 이 시험 사용자의 질문(출발 포트 FAILOVER_SPORT)만 FAILOVER_CUT_SEC초 동안 버린다.
+# 운영 DNS는 멈추지 않는다. 관제의 정상 조회 확인(다른 출발 포트)과 다른 사용자의 질문은 그대로 답을 받는다.
+FAILOVER_SPORT = 20053        # 시험 사용자의 출발 포트. 주 DNS 쪽 dnsguard-cmd의 TEST_SPORT와 같은 값 (자동 시험이 확인)
+FAILOVER_CUT_SEC = 30         # 주 DNS가 시험 사용자의 질문을 버리는 시간. 지나면 주 DNS에서 스스로 풀림 (처리기 한도 60초)
+FAILOVER_TAIL_SEC = 10        # 풀린 뒤 주 DNS로 돌아오는지 지켜보는 시간 (3번 답을 받으면 먼저 끝냄)
+FAILOVER_TIMEOUT_SEC = 1.0    # 시험 사용자가 답을 기다리는 시간
+FAILOVER_EVERY_SEC = 1.0      # 시험 사용자가 이름을 묻는 간격
+
 # ---- 시간 (요약본 0-3) ----
 POLL_SEC = 2                 # 숫자 읽기 주기
 WINDOW_SEC = 10              # 평균 내는 구간
@@ -69,12 +80,15 @@ BASELINE_LEARN_SEC = 20      # 시작 후 이 시간 동안은 베이스라인(�
 
 # ---- 복구 확인 (요약본 4-8) ----
 # 정상 조회 확인(프로브): 관제 VM이 2초마다 아래 내부 도메인을 실험 DNS에 직접 조회한다.
-# 1초 안에 답(주소)이 오면 성공. 화면의 "6/6"은 6개 중 성공한 수, ms는 성공한 조회의 평균 응답 시간.
+# 1초 안에 답(주소)이 오면 성공. 화면의 "7/7"은 7개 중 성공한 수, ms는 성공한 조회의 평균 응답 시간.
+# 목록은 내부 DNS에 등록된 이름 중 Nginx(server-ci)를 거쳐 여는 도구 전부다 (ansible/group_vars/dns.yml).
+# 12-22: mlflow 추가(6개 → 7개). 지도 화면의 도구 칸과 같은 순서.
 PROBE_NAMES = [
     "gitea.aim.internal", "jenkins.aim.internal", "zot.aim.internal",
     "sonar.aim.internal", "grafana.aim.internal", "argocd.aim.internal",
+    "mlflow.aim.internal",
 ]
-PROBE_OK_MIN = 0.99          # 정상 조회 확인(프로브) 성공률: 6개 중 6개
+PROBE_OK_MIN = 0.99          # 정상 조회 확인(프로브) 성공률: 전부 성공
 NX_RECOVER_FACTOR = 2.0      # 초당 NXDOMAIN 수가 베이스라인의 2배 이하
 NX_RECOVER_FLOOR = 5.0       # 평소가 0에 가까워도 초당 5건까지는 정상으로 봄
 LATENCY_RECOVER_MS = 100.0   # 응답 시간 이 값 이하

@@ -21,7 +21,7 @@ from .ai import FakeAI, NoAI
 from .audit import Audit
 from .clock import SimClock
 from .engine import Engine
-from .sources import FakeBlocker, FakeInjector, FakeStandby, FakeWorld
+from .sources import FakeBlocker, FakeInjector, FakeStandby, FakeTester, FakeWorld
 from .text import KIND_KO, describe, kind_ko
 
 CI = config.CI_ROLE
@@ -120,8 +120,9 @@ def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0,
     audit = Audit(db, rec, {"run_id": "sim-%s-%d" % (name, int(time.time())), "mode": "SIMULATION (가짜 숫자)",
                             "scenario": name, "desc": sc["desc"], "ai": "off" if no_ai else "FakeAI(%s)" % ai.mode,
                             "response": cfg.RESPONSE})
+    fake_sb = FakeStandby(world) if standby else None
     eng = Engine(clock, world, FakeBlocker(world), ai, audit, injector=FakeInjector(world), cfg=cfg,
-                 standby=FakeStandby(world) if standby else None)
+                 standby=fake_sb, tester=FakeTester(world, fake_sb) if standby else None)
 
     if web:
         from . import web as web_mod

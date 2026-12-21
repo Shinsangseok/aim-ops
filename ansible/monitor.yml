@@ -7,7 +7,8 @@
 #   되돌리기:  ansible/monitor-remove.yml
 # 하는 일
 #   1) server-monitor: 관제 프로그램 복사, 전용 열쇠 2개 생성, 장소 파일(운영 주소), 바로가기 dnsguard
-#   2) server-dns(주 DNS): 속도 제한 처리기와 목록 설치, 관제 열쇠를 "정해진 명령만" 실행하게 등록
+#   2) server-dns(주 DNS): 속도 제한 처리기와 목록 설치, 관제 열쇠를 "정해진 명령만" 실행하게 등록,
+#      전환 시험용 주소 파일(관제 서버 주소 한 줄) 기록
 # 하지 않는 일: BIND 설정 변경(통계·질문 기록은 dns.yml), 예비 DNS 변경, 보안 그룹(콘솔), lab-ci(손으로)
 # 열쇠 값은 이 저장소에 없다. server-monitor에서 만들고 공개 열쇠만 Ansible이 옮긴다.
 
@@ -189,6 +190,16 @@
         owner: root
         group: root
         mode: "0755"
+
+    # 전환 시험(지도 화면의 단추): 처리기의 cut 명령은 주소를 인자로 받지 않고 이 파일의 주소만 쓴다.
+    # 그 주소에서 온 질문 중 출발 포트가 20053인 것(관제 안 "시험 사용자")만 최대 60초 버린다. 다른 주소는 막을 수 없다.
+    - name: 전환 시험용 주소 파일 (관제 서버 주소 한 줄)
+      ansible.builtin.copy:
+        dest: /etc/dnsguard/test-client
+        content: "{{ dnsguard_monitor }}\n"
+        owner: root
+        group: root
+        mode: "0644"
 
     - name: 목록 틀 dnsguard.nft
       ansible.builtin.copy:

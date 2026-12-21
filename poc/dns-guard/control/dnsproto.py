@@ -28,18 +28,27 @@ def parse_response(data: bytes) -> tuple[int, int, int]:
     return qid, flags & 0x000F, ancount
 
 
-def query(server: str, name: str, timeout: float = 1.0) -> dict:
-    """쿼리 하나. 결과: ok(답 있음), rcode, ms(응답 시간), error."""
+def query(server: str, name: str, timeout: float = 1.0, sport: int | None = None, port: int = 53) -> dict:
+    """쿼리 하나. 결과: ok(답 있음), rcode, ms(응답 시간), error.
+    sport를 주면 그 출발 포트로 보낸다 (전환 시험의 시험 사용자). port는 시험에서만 바꾼다."""
     qid = random.randint(0, 0xFFFF)
     packet = build_query(name, qid)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.settimeout(timeout)
     start = time.monotonic()
     try:
-        sock.sendto(packet, (server, 53))
+        if sport:
+            sock.bind(("", sport))
+        sock.sendto(packet, (server, port))
         while True:
+            left = start + timeout - time.monotonic()   # 답이 아닌 것이 계속 와도 기다리는 시간은 timeout까지만
+            if left <= 0:
+                raise socket.timeout()
+            sock.settimeout(left)
             data, _ = sock.recvfrom(4096)
-            rid, rcode, ancount = parse_response(data)
+            try:
+                rid, rcode, ancount = parse_response(data)
+            except ValueError:
+                continue
             if rid == qid:
                 ms = (time.monotonic() - start) * 1000
                 return {"ok": rcode == 0 and ancount > 0, "rcode": RCODE_NAMES.get(rcode, str(rcode)),

@@ -4,7 +4,7 @@
 - GET  /ha          지도 화면 (옛 주소, 같은 화면)
 - GET  /panel       글자 화면 (표 위주)
 - GET  /api/state   지금 상태(JSON)
-- POST /api/<버튼>  approve / reject / unblock / close / inject / stop_inject
+- POST /api/<버튼>  approve / reject / unblock / close / inject / stop_inject / failover_test / failover_stop
   버튼은 시작할 때 터미널에 찍힌 승인 코드와 운영자 이름이 있어야 동작한다.
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import config
 
-BUTTONS = {"approve", "reject", "unblock", "close", "inject", "stop_inject"}
+BUTTONS = {"approve", "reject", "unblock", "close", "inject", "stop_inject", "failover_test", "failover_stop"}
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # poc/dns-guard
 
 
@@ -33,7 +33,7 @@ def ha_page():
 
 
 def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, banner: str = ""):
-    """화면 서버를 백그라운드로 켠다. 승인 코드는 켤 때마다 새로 만들어 터미널에만 찍는다 (화면에는 안 나옴)."""
+    """화면 서버를 백그라운드로 켠다. 승인 코드는 켤 때마다 새로 만든다. 터미널에 찍고, 화면에도 자동으로 채워 준다 (시연 편의)."""
     token = secrets.token_hex(4)
 
     class Handler(BaseHTTPRequestHandler):
@@ -55,6 +55,8 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
             if self.path == "/" or self.path.split("?")[0] == "/ha":
                 # 지도 화면을 기본(/)으로. /ha 주소도 그대로 둬서 옛 링크가 깨지지 않게 함.
                 page = ha_page()
+                if page is None and self.path == "/":      # 지도 파일이 없는 곳에서는 예전처럼 글자 화면을 보여 줌
+                    return self._send(200, PAGE.replace("__BANNER__", banner).encode(), "text/html; charset=utf-8")
                 if page is None:
                     return self._send(404, ("지도 화면 파일이 없습니다. docs/dns-security/demo-ha.html을 "
                                             "poc/dns-guard/control/ha.html로 복사하세요.").encode(), "text/plain; charset=utf-8")
@@ -135,7 +137,7 @@ input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6p
 <div id="tiles">
  <div class="tile" id="t1"><div class="k">BIND에 도착한 쿼리 (QPS)</div><div class="v" id="v1">-</div><div class="s" id="s1"></div></div>
  <div class="tile" id="t2"><div class="k">NXDOMAIN 비율</div><div class="v" id="v2">-</div><div class="s" id="s2">없는 도메인 응답 · 공격 의심 50% 이상</div></div>
- <div class="tile" id="t3"><div class="k">정상 조회 확인</div><div class="v" id="v3">-</div><div class="s">내부 도메인 6개 직접 조회 · 기준 전부 성공, 100ms 이하</div></div>
+ <div class="tile" id="t3"><div class="k">정상 조회 확인</div><div class="v" id="v3">-</div><div class="s">내부 도메인 직접 조회 · 기준 전부 성공, 100ms 이하</div></div>
 </div>
 <div id="checks"></div>
 <div id="memo"></div>
