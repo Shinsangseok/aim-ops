@@ -97,6 +97,9 @@ input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6p
 #log div{font-size:13px;color:var(--mute);padding:2px 0}#log b{color:var(--ink);font-weight:600}
 #memo .card{margin-bottom:14px}.mh{font-weight:700;margin-bottom:6px}
 #memo table{border-collapse:collapse;width:100%}#memo th{text-align:left;color:var(--mute);font-weight:600;width:84px;padding:3px 10px 3px 0;vertical-align:top;font-size:14px}#memo td{padding:3px 0;font-size:14px}
+#flow{display:flex;align-items:stretch;gap:8px;margin:0 0 12px;font-size:14px}#flow:empty{display:none}
+.fb{flex:1;background:#fff;border:1px solid #e3e7ee;border-radius:10px;padding:10px 12px}.fb b{display:block;font-size:20px;margin-top:2px}
+.fb.wall{flex:0 0 auto;background:#fff4f2;border-color:#f3c4bc;text-align:center}.fb.hot{border-color:#e5484d;color:#b4232a}.fa{align-self:center;color:#8a94a6;font-size:20px}
 .dh{display:inline-block;border-radius:6px;padding:2px 9px;font-size:13px;font-weight:600;margin-top:10px}
 .dt{margin-top:6px;padding:10px 14px;border-left:3px solid var(--acc);background:#f7f9fc;border-radius:0 8px 8px 0}
 </style></head><body>
@@ -104,8 +107,9 @@ input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6p
 <div class="wrap">
 <div id="banner" class="n"><div id="headline">연결 중…</div><div id="sub"></div></div>
 <div id="steps"></div>
+<div id="flow"></div>
 <div id="tiles">
- <div class="tile" id="t1"><div class="k">쿼리 수 (QPS)</div><div class="v" id="v1">-</div><div class="s" id="s1"></div></div>
+ <div class="tile" id="t1"><div class="k">BIND에 도착한 쿼리 (QPS)</div><div class="v" id="v1">-</div><div class="s" id="s1"></div></div>
  <div class="tile" id="t2"><div class="k">NXDOMAIN 비율</div><div class="v" id="v2">-</div><div class="s" id="s2">없는 도메인 응답 · 공격 의심 50% 이상</div></div>
  <div class="tile" id="t3"><div class="k">정상 조회 확인</div><div class="v" id="v3">-</div><div class="s">내부 도메인 6개 직접 조회 · 기준 전부 성공, 100ms 이하</div></div>
 </div>
@@ -153,8 +157,8 @@ async function refresh(){
   if(st=='PENDING_EXTEND'){cls='o';h='폭주 계속 — 차단 연장 승인 대기';sub='막힌 쿼리가 계속 들어옴 · 연장은 5분씩, 처음 차단부터 최대 15분';cur=3;btn=['approve','reject','unblock'];}
   if(st=='VERIFYING'){cls='b';h='차단 중 — 복구 확인 중 ('+pass+'/3)';sub='3가지를 10초 동안 유지해야 통과';cur=5;btn=['unblock'];}
   if(st=='RECOVERED'){cls='g';h='복구 확인됨';sub=B?B.name+'('+B.ip+') 차단 유지 · 남은 '+mmss(B.left_sec):'';cur=6;btn=B?['unblock']:[];
-    if(B&&B.blocked_qps>=B.flood_qps)sub+=' · 지금도 폭주를 막는 중 (초당 '+B.blocked_qps.toLocaleString()+'건): 지금 풀면 다시 들어와서 새 사건으로 탐지됨';
-    else if(B)sub+=' · 막히는 폭주 없음: 풀어도 됨';}
+    if(B&&B.blocked_qps>=B.flood_qps)sub+='\n공격 계속 들어오는 중 (차단에 걸린 쿼리 초당 '+B.blocked_qps.toLocaleString()+'건) · 해제하면 다시 유입';
+    else if(B)sub+='\n공격 멈춤 (차단에 걸린 쿼리 초당 '+B.blocked_qps.toLocaleString()+'건, 평소 수준) · 해제 가능';}
   if(st=='NEEDS_OPERATOR'){cls='r';h='사람 판단 필요';sub=s.need_reason||'';fail=true;cur=s.checks?5:s.chosen?3:2;btn=B?['unblock','close']:['close'];}
   if(B&&st=='VERIFYING')sub+=' · 남은 '+mmss(B.left_sec);
   const M=s.memo;
@@ -176,6 +180,10 @@ async function refresh(){
   const [ok,tot]=(L.probe_ok||'0/0').split('/').map(Number),ms=L.probe_ms;
   $('v3').innerHTML=(L.probe_ok||'-')+' <span style="font-size:22px">· '+(ms??'-')+'ms</span>';
   $('t3').className='tile'+(ok<tot||ms>100?' bad':ms>20?' warn':'');   // 빨강: 하나라도 실패 또는 100ms 초과(복구 기준) · 주황: 20ms 초과(느려지기 시작, [제안값])
+  // 차단 중에만: 막힌 쿼리(방화벽 문 앞)와 BIND에 도착한 쿼리(문 안)를 한 줄로 나눠 보인다. 타일 숫자만 보면 공격이 끝난 것처럼 보이기 때문
+  $('flow').innerHTML=B?'<div class="fb'+(B.blocked_qps>=B.flood_qps?' hot':'')+'">'+esc(B.name)+'('+esc(B.ip)+')가 보낸 쿼리<b>초당 '+B.blocked_qps.toLocaleString()+'건</b></div><div class="fa">→</div>'+
+    '<div class="fb wall">🧱 방화벽<b>전부 차단</b></div><div class="fa">→</div>'+
+    '<div class="fb">BIND에 도착한 쿼리<b>초당 '+(L.qps==null?'-':L.qps.toLocaleString())+'건</b><span class="mute" style="font-size:12px">차단 안 된 다른 출발지</span></div>':'';
   $('checks').innerHTML=(st=='NORMAL'?[]:(s.checks||[])).map(c=>'<div class="c '+(c.ok?'g':'r')+'">'+(c.ok?'✔ ':'✖ ')+'①②③'[c.id-1]+' '+esc(c.name)+'</div>').join('');
   $('buttons').innerHTML=btn.map(b=>'<button class="'+BTN[b][1]+'" onclick="act(\''+b+'\')">'+BTN[b][0]+'</button>').join('');
   $('log').innerHTML=s.events.filter(e=>e.kind!='상태').slice(-6).reverse().map(e=>'<div>'+Math.round(e.t)+'초 · <b>'+esc(e.kind)+'</b>'+(e.actor!='system'?' ('+esc(e.actor)+')':'')+'</div>').join('')||'<div>없음</div>';
