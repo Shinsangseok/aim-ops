@@ -28,21 +28,34 @@ server-dns가 30초마다 대시보드 저장소를 들여다보고, 바뀐 것�
 
 ## 공개판과 내부판
 
-같은 저장소의 같은 파일이 두 곳에 올라간다. 어디서 열었는지에 따라 시나리오 3의 동작이 갈린다.
+같은 저장소의 같은 파일이 두 곳에 올라간다. 두 곳 모두 시나리오 3은 관제 프로그램의 실제 상태로 움직인다.
 
 | | 공개판 | 내부판 |
 |---|---|---|
 | 주소 | https://aimdemo.duckdns.org/ | http://demo.aim.internal/ |
 | 볼 수 있는 사람 | 누구나 | VPN을 켠 팀원 |
-| 파일을 내주는 곳 | 로드밸런서 두 대 (Nginx) | 관제 서버 (관제 프로그램 dns-guard) |
-| 시나리오 3 | 시뮬레이션 (예시 숫자) | 관제 프로그램의 실제 상태 |
-| 단추 | 화면만 바뀜 | 관제 프로그램에 실제 명령 (운영자 이름을 처음 한 번 물음) |
+| 지나는 길 | 사용자 → 로드밸런서 → 관제 서버 | 사용자 → VPN → 관제 서버 |
+| 화면 파일을 내주는 곳 | 로드밸런서 두 대 (Nginx) | 관제 서버 (관제 프로그램 dns-guard) |
+| 시나리오 3 | 실제 상태 | 실제 상태 |
+| 단추 | 실제 명령. **비밀번호 없음** (12-22 팀 결정) | 실제 명령 |
 | 시나리오 1, 2, 4 | 시뮬레이션 | 시뮬레이션 (상태를 내주는 곳이 아직 없음) |
+| 로드밸런서가 모두 멈추면 | 안 열림 | 열림 |
 
-- 내부판은 관제 프로그램이 대시보드 파일도 함께 내주는 방식이다. 화면과 상태(`/api/state`)가 같은 주소에서 나오므로 보안 그룹과 server-ci Nginx를 고치지 않았다.
+- 관제 프로그램은 내부에 그대로 있다. 로드밸런서는 `aimdemo` 주소의 `/api/` 요청만 관제 서버(10.10.2.60:80)로 넘긴다. 관제 서버는 인터넷에 직접 나오지 않는다.
 - 대시보드는 열릴 때 같은 주소의 `/api/state`를 한 번 읽어 본다. 답이 오면 실제 연동, 없으면 시뮬레이션이다. 그래서 저장소에는 내부 주소가 들어가지 않는다.
+- 단추를 처음 누르면 운영자 이름을 한 번 묻는다(기록용, 확인 절차 아님). 승인 코드는 관제가 상태에 실어 주므로 화면이 알아서 채운다.
 - 기존 관제 화면은 그대로다: http://monitor.aim.internal/ (지도), `/panel` (글자). 거부, 장애 중지 같은 세부 단추는 여기에 있다.
 - 관제 쪽 코드: `poc/dns-guard/control/web.py`의 `dash_file`, `config.py`의 `DASH_DIR`. 대시보드 쪽: 저장소의 `scenarios/scenario3.js` 맨 위 `mapState`, `act`.
+
+### 공개판을 열어 두는 동안 알아 둘 것
+
+| 항목 | 내용 |
+|---|---|
+| 누를 수 있는 사람 | 주소를 아는 누구나. "주 DNS 정지"를 켜 둔 동안에는 누구나 운영 DNS를 30초 멈출 수 있다 |
+| 바깥에 보이는 값 | 관제 상태에 들어 있는 내부 서버 주소(10.10.x.x)와 승인 코드 |
+| 단추만 막으려면 | 로드밸런서 두 대의 `aimdemo-https.conf`에서 `location /api/` 줄을 지우고 `sudo nginx -t && sudo systemctl reload nginx`. 공개판은 시뮬레이션으로 돌아간다 |
+| "주 DNS 정지"만 끄려면 | `ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml` (`-e outage_demo=true` 없이) |
+| 발표 뒤 | 위 둘 중 하나는 하기를 권함 |
 
 ## 추가한 것 (되돌릴 때 이 목록대로 지운다)
 
@@ -54,6 +67,8 @@ server-dns가 30초마다 대시보드 저장소를 들여다보고, 바뀐 것�
 | 로드밸런서 두 대 | `/usr/share/nginx/html/aim-dashboard/` (화면 파일) |
 | server-monitor | `/opt/aim-dashboard/` (화면 파일, `monitor.yml`이 폴더를 만듦) |
 | 내부 DNS | `demo` → 10.10.2.60 (`group_vars/dns.yml`) |
+| 보안 그룹 sg-monitor | 수신 TCP 80 ← 10.10.1.52/32, 10.10.1.105/32 (로드밸런서 → 관제) |
+| 로드밸런서 두 대 | `aimdemo-https.conf`의 `location /api/ { proxy_pass http://10.10.2.60; ... }` 한 줄. 넣기 전 사본은 같은 폴더의 `aimdemo-https.conf.bak-1222` |
 | 로드밸런서 두 대 | `/etc/nginx/conf.d/aimdemo-http.conf`, `aimdemo-https.conf` |
 | 로드밸런서 두 대 | `/etc/nginx/ssl/aimdemo.duckdns.org/` (인증서, 약 2027-03-22 만료, 자동 갱신 안 됨) |
 
