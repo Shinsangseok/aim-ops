@@ -15,6 +15,7 @@ import json
 import os
 import secrets
 import threading
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import config
@@ -86,7 +87,14 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
             operator = "".join(ch for ch in str(body.get("operator", "")) if ch.isalnum() or ch in "-_.")[:32]
             if not operator:
                 return self._send(400, {"ok": False, "error": "운영자 이름을 적어 주세요"})
-            self._send(200, getattr(engine, name)(operator))
+            # 단추가 부른 일이 오류로 끝나도 반드시 답을 보낸다.
+            # 12-22: 답 없이 연결이 끊기면 화면은 "관제 프로그램에 연결 안 됨"이라고 잘못 보여 준다 (실제로는 연결돼 있음).
+            try:
+                res = getattr(engine, name)(operator)
+            except Exception as exc:
+                traceback.print_exc()       # 서비스 기록(journal)에 남김
+                return self._send(500, {"ok": False, "error": "관제 안에서 오류: " + str(exc)[:120]})
+            self._send(200, res)
 
     srv = ThreadingHTTPServer((host, port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

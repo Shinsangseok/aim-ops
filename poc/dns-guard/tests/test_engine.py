@@ -501,3 +501,146 @@ class OutageDemoTest(unittest.TestCase):
         view = eng.snapshot()["outage"]
         self.assertFalse(view["running"])
         self.assertIs(view["recovered"], False)
+
+    def test_slow_rounds_while_primary_is_silent_do_not_distort_the_numbers(self):
+        """12-22 운영에서 본 것: 주 DNS가 전혀 답하지 않으면 관제의 한 회차가 길어진다 (그때 약 9초).
+        그래도 정지 시간은 주 DNS의 기한(30초)으로, 주 DNS만 쓰는 곳의 실패 시간은 정지 시간에 가깝게 남아야 한다.
+        고치기 전에는 정지 33초, 실패 시간 14.5초로 기록됐다."""
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+        self.assertTrue(eng.outage_test("op")["ok"])
+        slow = 9
+        while eng.snapshot()["outage"]["phase"] == "cut":         # 정지 중에는 회차 사이가 9초
+            eng.tick()
+            clock.sleep(slow)
+        run_for(eng, clock, 30)
+        done = self.data(eng, "OUTAGE_DONE")
+        self.assertTrue(done["recovered"])
+        self.assertEqual(done["cut_sec"], config.OUTAGE_SEC)       # 관제가 늦게 봤어도 정지 시간은 주 DNS의 기한
+        self.assertEqual(self.data(eng, "OUTAGE_RELEASED")["after_sec"], config.OUTAGE_SEC)
+        self.assertEqual(eng.snapshot()["outage"]["cut_took"], config.OUTAGE_SEC)
+        self.assertEqual(done["impact_ha_sec"], 0)
+        self.assertGreaterEqual(done["impact_single_sec"], config.OUTAGE_SEC - slow)   # 절반으로 줄지 않음
+        self.assertLessEqual(done["impact_single_sec"], config.OUTAGE_SEC + slow)
+
+    def test_release_by_person_keeps_the_time_it_was_pressed(self):
+        """사람이 '바로 복구'를 누른 경우의 정지 시간은 누른 때까지다 (기한이 아니라)."""
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+        self.assertTrue(eng.outage_test("op")["ok"])
+        run_for(eng, clock, 10)
+        self.assertTrue(eng.outage_stop("op")["ok"])
+        run_for(eng, clock, 30)
+        done = self.data(eng, "OUTAGE_DONE")
+        self.assertLess(done["cut_sec"], config.OUTAGE_SEC)
+        self.assertIn(done["cut_sec"], (10, 10 + config.POLL_SEC))
+
+
+class ProberTest(unittest.TestCase):
+    """정상 조회 확인이 이름을 한꺼번에 묻는지 (12-22). DNS가 전혀 답하지 않아도 관제의 한 회차가 길어지지 않게."""
+
+    def test_names_are_asked_at_once_and_order_is_kept(self):
+        import time
+        from unittest import mock
+        from control import sources
+
+        def no_answer(server, name, timeout=1.0, **kw):
+            time.sleep(0.3)                                       # 답을 기다리는 시간
+            ok = not name.startswith("zot")
+            return {"ok": ok, "ms": 3.0 if ok else None}
+
+        with mock.patch.object(sources.dnsproto, "query", no_answer):
+            t0 = time.monotonic()
+            res = sources.DnsProber("192.0.2.1").probe(config.PROBE_NAMES)
+            took = time.monotonic() - t0
+        self.assertLess(took, 0.3 * len(config.PROBE_NAMES) / 2)  # 하나씩 물으면 0.3초 × 이름 수(2.1초)가 걸린다
+        self.assertEqual([r["name"] for r in res], list(config.PROBE_NAMES))
+        self.assertEqual([r["ok"] for r in res], [not n.startswith("zot") for n in config.PROBE_NAMES])
+        self.assertEqual(next(r["ms"] for r in res if not r["ok"]), 1000.0)
+
+    def test_send_error_is_still_a_read_error(self):
+        """질문을 보내지도 못한 경우는 '답이 없음'으로 치지 않고 예전처럼 읽기 실패로 올린다 (그 회차는 판단하지 않음)."""
+        from unittest import mock
+        from control import sources
+
+        def boom(server, name, timeout=1.0, **kw):
+            raise OSError("network is unreachable")
+
+        with mock.patch.object(sources.dnsproto, "query", boom):
+            with self.assertRaises(OSError):
+                sources.DnsProber("192.0.2.1").probe(config.PROBE_NAMES)
+
+
+class ButtonErrorTest(unittest.TestCase):
+    """단추가 부른 바깥 명령이 실패해도 화면에는 이유가 보여야 한다 (12-22).
+    예전에는 오류가 그대로 새어 나가 화면 서버가 답을 못 했고, 화면은 '관제 프로그램에 연결 안 됨'이라고 보여 줬다."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_inject_while_previous_attack_still_running_says_so(self):
+        eng, clock, world = quiet_engine(self)
+        run_for(eng, clock, 30)
+
+        def busy():
+            raise RuntimeError('ssh start 실패: {"ok":false,"error":"이미 실행 중"}')
+        eng.injector.start = busy
+        res = eng.inject("op")                                    # 오류를 던지지 않고 이유를 답한다
+        self.assertFalse(res["ok"])
+        self.assertIn("이미 나가는 중", res["error"])
+        self.assertEqual(eng.state, "NORMAL")
+        self.assertIn("INJECT_ERROR", kinds(eng))
+        self.assertNotIn("INJECT", kinds(eng))                    # 시작됐다고 기록하지 않음
+
+        def slow():
+            raise TimeoutError("ssh timed out")
+        eng.injector.start = slow
+        res = eng.inject("op")
+        self.assertFalse(res["ok"])
+        self.assertIn("시작 명령 실패", res["error"])
+
+    def test_stop_inject_failure_is_answered(self):
+        eng, clock, world = quiet_engine(self)
+        run_for(eng, clock, 30)
+
+        def broken():
+            raise RuntimeError("ssh stop 실패: Connection timed out")
+        eng.injector.stop = broken
+        res = eng.stop_inject("op")
+        self.assertFalse(res["ok"])
+        self.assertIn("중지 명령 실패", res["error"])
+        self.assertNotIn("INJECT_STOP", kinds(eng))
+
+    def test_web_always_answers_a_button_even_if_it_blows_up(self):
+        """화면 서버: 단추 처리 중 예상 못 한 오류가 나도 연결을 끊지 않고 JSON으로 답한다."""
+        import json
+        import urllib.error
+        import urllib.request
+        from control import web
+        eng, clock, world = quiet_engine(self)
+        run_for(eng, clock, 30)
+        srv = web.serve(eng, host="127.0.0.1", port=0)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        base = "http://127.0.0.1:%d" % srv.server_address[1]
+        code = json.load(urllib.request.urlopen(base + "/api/state", timeout=5))["approve_code"]
+
+        def post(name):
+            req = urllib.request.Request(base + "/api/" + name, method="POST", headers={"Content-Type": "application/json"},
+                                         data=json.dumps({"operator": "op", "code": code}).encode())
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+
+        def boom(operator):
+            raise ValueError("예상 못 한 오류")
+        eng.close = boom
+        status, body = post("close")                              # 연결이 끊기면 여기서 예외가 난다
+        self.assertEqual(status, 500)
+        self.assertFalse(body["ok"])
+        self.assertIn("관제 안에서 오류", body["error"])
+        status, body = post("reject")                             # 그 뒤에도 다른 단추는 그대로 동작
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"ok": False, "error": "거부할 것이 없음"})

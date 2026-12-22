@@ -6,7 +6,7 @@ KIND_KO = {
     "AI_RESULT": "AI 교차 확인", "APPROVED": "사람 승인", "REJECTED": "사람 거부", "BLOCKED": "차단 실행",
     "RECOVERED": "복구 확인 통과", "VERIFY_FAILED": "복구 확인 실패", "RECHECK": "만료 전 재확인",
     "EXTENDED": "차단 연장", "EXPIRED": "차단 만료(자동 해제)", "INCIDENT_CLOSED": "사건 종료",
-    "UNBLOCKED": "사람이 해제", "INJECT": "장애 주입", "INJECT_STOP": "장애 중지", "READ_ERROR": "읽기 실패",
+    "UNBLOCKED": "사람이 해제", "INJECT": "장애 주입", "INJECT_STOP": "장애 중지", "INJECT_ERROR": "장애 주입 오류", "READ_ERROR": "읽기 실패",
     "EXTEND_REJECTED": "연장 거부", "CLOSED_BY_OPERATOR": "사람이 사건 종료", "BLOCK_ERROR": "차단 명령 실패",
     "SAFETY_RECHECK_FAILED": "실행 직전 안전 검사 실패", "UNBLOCK_ERROR": "해제 실패", "SHUTDOWN": "관제 종료", "ATTACK_SUBSIDED": "승인 대기 중 폭주 멈춤",
     "APPROVE_REFUSED": "늦은 승인 거절",
@@ -114,6 +114,8 @@ def describe(e: dict) -> str:
             s += " · 오류: %s" % d["error"]
         return s
     if k == "FAILOVER_ERROR":
+        return d["error"]
+    if k == "INJECT_ERROR":
         return d["error"]
     if k == "OUTAGE_TEST":
         return ("주 DNS(%s)가 모든 DNS 질문을 %d초 동안 버림 (BIND는 켜 둠, 기한이 지나면 스스로 풀림). "

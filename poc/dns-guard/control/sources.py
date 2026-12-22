@@ -385,11 +385,27 @@ class DnsProber:
         self.server = server
 
     def probe(self, names) -> list:
-        res = []
-        for name in names:
-            r = dnsproto.query(self.server, name, timeout=1.0)
-            res.append({"name": name, "ok": r["ok"], "ms": r["ms"] if r["ms"] is not None else 1000.0})
-        return res
+        """이름들을 한꺼번에 묻는다 (12-22 수정). 예전에는 하나씩 차례로 물어서, DNS가 전혀 답하지 않으면
+        이름 수 × 1초를 기다렸다. 운영 정지 시연에서 한 회차가 2초 → 약 9초로 늘어나, 화면이 끊겨 보이고
+        실패 시간이 적게 잡혔다. 지금은 DNS가 전혀 답하지 않아도 1초쯤이면 끝난다. 결과 순서는 이름 순서 그대로."""
+        names = list(names)
+        res, errs = [None] * len(names), []
+
+        def ask(i, name):
+            try:
+                r = dnsproto.query(self.server, name, timeout=1.0)
+                res[i] = {"name": name, "ok": r["ok"], "ms": r["ms"] if r["ms"] is not None else 1000.0}
+            except Exception as exc:      # 질문을 보내지도 못한 경우 (네트워크 오류 등)
+                errs.append(exc)
+
+        threads = [threading.Thread(target=ask, args=(i, name), daemon=True) for i, name in enumerate(names)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(3.0)
+        if errs:                          # 예전과 같게: 읽기 실패로 올려 이번 회차를 건너뛰게 한다
+            raise errs[0]
+        return [r if r is not None else {"name": name, "ok": False, "ms": 1000.0} for r, name in zip(res, names)]
 
 
 class StandbySource:

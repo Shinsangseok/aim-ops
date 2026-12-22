@@ -191,8 +191,9 @@ class Engine:
     def _count_impact(self, now, probes, sb):
         """이름 조회가 하나라도 실패한 시간을 두 가지로 센다.
         single_sec = 주 DNS만 쓰는 PC가 겪는 시간, ha_sec = 주·예비를 둘 다 적어 둔 PC가 겪는 시간(둘 다 답이 없을 때만).
-        관제의 확인 조회(2초마다)로 잰 값이라 2초 단위다. 예비가 없으면 두 값이 같다."""
-        dt = min(now - self.last_tick, 2 * self.cfg.POLL_SEC) if self.last_tick is not None else 0.0
+        관제의 확인 조회(2초마다)로 잰 값이라 2초 단위다. 예비가 없으면 두 값이 같다.
+        회차 사이가 길어지면 그 시간만큼 센다 (한도 IMPACT_GAP_MAX_SEC)."""
+        dt = min(now - self.last_tick, self.cfg.IMPACT_GAP_MAX_SEC) if self.last_tick is not None else 0.0
         self.last_tick = now
         sb_each = sb["each"] if sb else [False] * len(probes)
         self.probe_each = [{"name": p["name"], "ok": p["ok"], "sb_ok": s if sb else None}
@@ -346,7 +347,16 @@ class Engine:
                 return {"ok": False, "error": "평소 상태에서만 (베이스라인 측정 중이면 잠시 뒤)"}
             if self.og and self.og["running"]:
                 return {"ok": False, "error": "주 DNS 정지 시연이 진행 중"}
-            res = self.injector.start()
+            # 공격 서버에 보낸 명령이 실패할 수 있다 (앞의 공격이 아직 나가는 중, SSH가 늦음 등).
+            # 12-22: 예전에는 그 오류가 그대로 새어 나가 화면 서버가 답을 못 했고, 화면에는 "관제 프로그램에 연결 안 됨"으로 보였다.
+            try:
+                res = self.injector.start()
+            except Exception as exc:
+                busy = "이미 실행 중" in str(exc)
+                msg = ("공격 질문이 이미 나가는 중 (최대 120초). 끝난 뒤 다시 누르거나 '장애 중지'를 먼저 누르세요" if busy
+                       else "공격 서버에 시작 명령 실패 (잠시 뒤 다시)")
+                self.ev("INJECT_ERROR", {"error": msg, "detail": str(exc)[:160]}, actor=operator)
+                return {"ok": False, "error": msg}
             self.impact = {"single_sec": 0.0, "ha_sec": 0.0}   # 새 시연: 실패 시간을 0부터
             self.impact_fresh = True
             self.ev("INJECT", {"scenario": "%s의 랜덤 서브도메인 공격" % config.host_name(config.CI_ROLE), "max_sec": 120,
@@ -358,7 +368,12 @@ class Engine:
         with self.lock:
             if not self.injector:
                 return {"ok": False, "error": "장애 주입기 없음"}
-            res = self.injector.stop()
+            try:
+                res = self.injector.stop()
+            except Exception as exc:        # 못 멈췄어도 공격은 최대 120초 뒤 스스로 끝난다
+                msg = "공격 서버에 중지 명령 실패 (공격은 최대 120초 뒤 스스로 끝남)"
+                self.ev("INJECT_ERROR", {"error": msg, "detail": str(exc)[:160]}, actor=operator)
+                return {"ok": False, "error": msg}
             self.ev("INJECT_STOP", {}, actor=operator)
             return res
 
@@ -510,11 +525,13 @@ class Engine:
                 og["dropped"] = max(0, int(res["packets"]) - int(og["hits0"]))
         except Exception as exc:
             self.ev("OUTAGE_ERROR", {"error": "주 DNS의 정지 해제 확인 실패 (기한이 지나면 스스로 풀림): " + str(exc)[:120]})
-        og["released"] = now
+        # 기한으로 풀린 경우(why 없음): 실제로 풀린 때는 주 DNS의 기한(cut_until)이다. 관제가 그것을 본 때(now)가 아니다.
+        # 12-22 운영: 회차가 늦어 30초 정지를 33초로 기록했다.
+        og["released"] = now if why else min(now, og["cut_until"])
         og["cut_until"] = min(og["cut_until"], now)
         og["end"] = now + int(self.cfg.OUTAGE_TAIL_SEC)
         og["why"] = why or og["why"]
-        self.ev("OUTAGE_RELEASED", {"primary": config.LAB_DNS, "after_sec": round(now - og["started"]),
+        self.ev("OUTAGE_RELEASED", {"primary": config.LAB_DNS, "after_sec": round(og["released"] - og["started"]),
                                     "why": why or "정지 시간 끝"}, actor=actor)
 
     def _on_outage(self, now, probes, sb):
@@ -597,7 +614,10 @@ class Engine:
         if self.ai_on:
             info["ai_at_approval"] = self.ai_result["status"] if self.ai_result else "PENDING"
         self.ev("APPROVED", info, actor=operator)
-        hits0 = self.blocker.hits()
+        try:
+            hits0 = self.blocker.hits()
+        except Exception:                   # 버려진 수를 못 읽어도 승인은 진행한다 (마지막으로 읽은 값에서 이어 셈)
+            hits0 = self.hits_hist[-1][1] if self.hits_hist else 0
         try:
             self.blocker.block(ip, ttl, limit_qps=lim if p["action"] == "LIMIT_SRC" else None)
         except Exception as exc:
