@@ -142,6 +142,7 @@
 
 ## 운영 메모
 - 학원 규칙: 18시 이후 VM 정지. server-vpn은 `wg-quick@wg0` enabled 상태라 시작만 하면 VPN 자동 복구
+- 12-22부터 VPN 서버는 두 대: 아침에 server-vpn-b도 함께 켠다. 두 서버 모두 WireGuard와 Keepalived가 켜질 때 자동으로 시작한다. 켠 뒤 확인은 server-dns에서 `ansible/vpn-ha.yml`의 확인 단계(`--tags verify`)
 - 관리 접속: VPN 연결 → `ssh rocky@10.10.1.77` (공인 IP가 바뀌어도 SG 수정 불필요)
 - private VM(server-ci `10.10.2.12`, server-dns `10.10.2.16`)은 Bastion 경유. Windows는 `-J` 대신 ProxyCommand:
   `ssh -i <키> -o ProxyCommand="ssh -i <키> -W %h:%p rocky@<Bastion FIP>" rocky@10.10.2.12`
@@ -170,7 +171,7 @@
 
 ## 내부 DNS 이중화 (2026-12-21 보류) [추가]
 - 결정: 지금은 안 함. 내부 DNS는 VPN 사용자의 내부 도구 이름만 담당(서비스 사용자는 duckdns), `dns.yml` 한 번이면 몇 분 안에 복구 → 공개 입구(server-lb) 먼저. 근거·후속 질문 답 `docs/lb-ha.md` 7번, `docs/network-faq.md`
-- 내부 쪽 가용성의 한계는 server-vpn(10.10.1.77) 한 대 → 다음 단계는 VPN 이중화
+- 내부 쪽 가용성의 한계는 server-vpn(10.10.1.77) 한 대 → 다음 단계는 VPN 이중화 (12-22 완료)
 - [ ] (나중, 약 1시간) server-vpn에 두 번째 BIND, `dns.yml`로 server-dns·server-vpn 두 곳 배포 (새 VM 없음)
 - [x] 클라이언트 설정 `DNS = 10.10.2.16, 10.10.2.81`로 고치기 (12-22 팀원 PC 적용 완료. 12-22 변경: 예비 DNS는 server-vpn 안이 아니라 새 VM server-dns-b. 각자 한 줄, `docs/onboarding.md`. 서버 WireGuard 설정은 그대로)
 - [x] 파드(CoreDNS)에 예비 DNS 추가, 순서대로 (12-22 적용 완료, 반영 로그와 조회 확인. `docs/k8s-coredns.md`)
@@ -178,7 +179,20 @@
 - [x] 서버 VM의 이름 조회를 우리 DNS로 연결: 우리가 맡은 서버 네 대 (12-22 적용. server-monitor, server-vpn, server-dns-b, server-dns. `docs/dns-client.md`)
 - [ ] 위 네 대가 다음 날 서버를 켠 뒤에도 유지되는지 확인 (12-23 아침)
 - [ ] 서버 VM의 이름 조회를 우리 DNS로 연결: server-ci, 쿠버네티스 노드, server-lb (담당자 합의 뒤. server-lb는 `sg-dns`에 53번 허용 추가도 필요)
-- [ ] (그다음) VPN 이중화 검토
+- [x] VPN 이중화 (12-22 적용, 운영 전환 시험 통과. 아래 "VPN 이중화" 절)
+
+## VPN 이중화 (2026-12-22, WireGuard + Keepalived)
+- 구성: 주 server-vpn(10.10.1.77, kr-pub-a) + 예비 server-vpn-b(10.10.1.101, kr-pub-b) + 대표 주소 10.10.1.201과 그 플로팅 IP. 설계·결과 `docs/vpn-ha.md`, 콘솔 작업과 원리 `docs/vpn-ha-console.md`
+- [x] 콘솔: 예비 VM, 가상 IP `vip-vpn`, 두 서버의 추가 허용 주소, 플로팅 IP 두 개, `sg-vpn`에 `임의 ← sg-vpn` (주 서버 작업 때 팀 VPN 약 3분 끊김)
+- [x] `ansible/vpn-ha.yml` 적용: 두 서버에 Keepalived, 예비 서버에 주 서버와 같은 WireGuard 설정. 확인 단계 통과
+- [x] 운영 전환 시험 (18:45): 예비가 1초 만에 대표 주소를 받음, PC는 15초 뒤 설정을 바꾸지 않고 다시 붙음, 주 서버는 다시 켜진 지 14초 뒤 되찾음
+- [x] DuckDNS `vpn-aimw` → 대표 주소의 플로팅 IP (12-22 저녁, 이름 조회로 확인)
+- [ ] 팀원 전원이 WireGuard를 한 번 껐다 켰는지 확인 (그래야 대표 주소로 붙는다. 안내 `docs/onboarding.md`)
+- [ ] 다음 날 서버를 켠 뒤에도 대표 주소가 한 대에만 있는지 확인 (12-23 아침, `--tags verify`)
+- [ ] server-lb 관리자 차단에 예비 VPN 주소 한 줄 추가 (담당자 합의 뒤. 그 전에는 예비가 일하는 동안 관리자 화면이 열리지 않음)
+- [ ] server-vpn-b의 이름 조회를 우리 DNS로 연결 (`[dnsclient]`에 추가)
+- [ ] 화면 구성도에 VPN 예비 서버 추가 (대시보드 저장소)
+- [ ] (개선) 전환 때 PC가 끊기는 15초 줄이기: 넘겨받은 서버가 PC에게 먼저 연결을 거는 방식 검토
 
 ## 관리자 기능 (2026-12-18 ~ 12-19)
 - [x] 관리자 작업 기록(승인·거절) + 사용자 활동 기록(업로드·추론 등), 1년 후 자동 삭제. 흐름 `docs/activity-log-flow.md`
