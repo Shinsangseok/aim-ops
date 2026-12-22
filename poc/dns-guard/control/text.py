@@ -6,7 +6,8 @@ KIND_KO = {
     "AI_RESULT": "AI 교차 확인", "APPROVED": "사람 승인", "REJECTED": "사람 거부", "BLOCKED": "차단 실행",
     "RECOVERED": "복구 확인 통과", "VERIFY_FAILED": "복구 확인 실패", "RECHECK": "만료 전 재확인",
     "EXTENDED": "차단 연장", "EXPIRED": "차단 만료(자동 해제)", "INCIDENT_CLOSED": "사건 종료",
-    "UNBLOCKED": "사람이 해제", "INJECT": "장애 주입", "INJECT_STOP": "장애 중지", "INJECT_ERROR": "장애 주입 오류", "READ_ERROR": "읽기 실패",
+    "UNBLOCKED": "사람이 해제", "INJECT": "장애 주입", "INJECT_STOP": "장애 중지", "INJECT_ERROR": "장애 주입 오류", "READ_ERROR": "주 DNS 숫자 읽기 실패", "READ_OK": "주 DNS 숫자 다시 읽힘",
+    "PRIMARY_DOWN": "주 DNS 응답 없음", "PRIMARY_UP": "주 DNS 응답 회복",
     "EXTEND_REJECTED": "연장 거부", "CLOSED_BY_OPERATOR": "사람이 사건 종료", "BLOCK_ERROR": "차단 명령 실패",
     "SAFETY_RECHECK_FAILED": "실행 직전 안전 검사 실패", "UNBLOCK_ERROR": "해제 실패", "SHUTDOWN": "관제 종료", "ATTACK_SUBSIDED": "승인 대기 중 폭주 멈춤",
     "APPROVE_REFUSED": "늦은 승인 거절",
@@ -140,6 +141,15 @@ def describe(e: dict) -> str:
         return s
     if k == "OUTAGE_ERROR":
         return d["error"]
+    if k == "PRIMARY_DOWN":
+        s = "주 DNS(%s) 정상 조회 %s" % (d["primary"], d["probe_ok"])
+        if d.get("standby_probe_ok"):
+            s += " · 예비 DNS 정상 조회 %s" % d["standby_probe_ok"]
+        return s
+    if k == "PRIMARY_UP":
+        return "주 DNS(%s)가 이름 전부에 다시 답함 (%d초 만에)" % (d["primary"], d["down_sec"])
+    if k == "READ_OK":
+        return "주 DNS(%s)의 통계와 쿼리 기록을 다시 읽음" % d["primary"]
     if k == "APPROVE_REFUSED":
         return d["reason"]
     if k == "SUMMARY":

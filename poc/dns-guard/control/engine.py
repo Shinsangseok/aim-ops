@@ -69,6 +69,9 @@ class Engine:
         # 주 DNS 정지 시연 (12-22): 진행 중이거나 마지막으로 끝난 한 건. cfg.OUTAGE_DEMO가 켜져 있을 때만 쓴다
         self.og = None
         self.last_tick = None
+        # 주 DNS가 실제로 멈춤 (12-22): 서버가 꺼지거나 BIND가 멈추면 통계도 못 읽는다. 그래도 조회 확인은 계속해 화면에 보인다
+        self.read_error = None             # 주 DNS의 숫자(통계·쿼리 기록)를 못 읽는 이유. 읽히면 None
+        self.down_since = None             # 정상 조회가 하나도 안 되기 시작한 시각 (정지 시연 중은 빼고)
         # 사건이 끝난 뒤 사실 표 + AI 인계 메모 초안. 다음 사건이 바로 시작돼도 지우지 않고 끝까지 받는다
         self.memo = None
         self.memo_job = None
@@ -110,19 +113,35 @@ class Engine:
 
     # ------------------------------------------------------------------
     def tick(self) -> None:
-        """2초마다 한 번: 숫자 읽기 → 판정 → 지금 상태에 맞는 일 → 기록. 읽기가 실패하면 이번 회차는 건너뜀."""
+        """2초마다 한 번: 숫자 읽기 → 판정 → 지금 상태에 맞는 일 → 기록. 
+        주 DNS의 숫자를 못 읽으면(서버 꺼짐 등) 공격 판정은 쉬고, 두 DNS의 조회 확인만 해서 화면에 보인다."""
         with self.lock:
             now = self.clock.now()
+            probes = None
+            if self.read_error:        # 지난 회차에 못 읽었으면 조회부터 해 본다 (꺼진 서버의 통계를 매번 기다리지 않게)
+                probes = self._probe_primary()
+                if not any(p["ok"] for p in probes):
+                    self._tick_unreadable(now, probes)
+                    return
             try:
                 counters = self.source.counters()
                 src = self.source.sources(self.cfg.WINDOW_SEC)
-                probes = self.source.probe(self.cfg.PROBE_NAMES)
+                probes = probes or self.source.probe(self.cfg.PROBE_NAMES)
                 hits = self.blocker.hits()
-            except Exception as exc:   # 읽기 실패: 이번 회차는 판단하지 않는다
-                self.ev("READ_ERROR", {"error": str(exc)[:200]})
+            except Exception as exc:   # 숫자를 못 읽음: 공격 판정은 하지 않고 조회 확인만 한다
+                if not self.read_error:
+                    self.ev("READ_ERROR", {"error": str(exc)[:200]})
+                self.read_error = str(exc)[:200] or type(exc).__name__
+                self._tick_unreadable(now, probes or self._probe_primary())
                 return
+            if self.read_error:        # 다시 읽힘: 못 읽은 동안의 빈 구간을 평균에 넣지 않는다 (BIND 누적값도 0부터일 수 있음)
+                self.read_error = None
+                self.det.hist.clear()
+                self.det.reset_streak()
+                self.ev("READ_OK", {"primary": config.LAB_DNS})
             self.hits_hist.append((now, hits))
             sb = self._read_standby(now, probes)
+            self._watch_primary(now, probes, sb)
             self._count_impact(now, probes, sb)
             self._on_failover(now)
             self._on_outage(now, probes, sb)
@@ -142,6 +161,37 @@ class Engine:
                 self._on_block_timer(now)
 
             self._record(now, stats, src, probes, hits, j, sb)
+
+    # ---- 주 DNS가 실제로 멈춘 경우 (12-22: 서버를 끄자 화면이 끄기 전의 정상 값에 멈춰 있었음) ----
+    def _probe_primary(self) -> list:
+        """주 DNS에 이름을 묻는다. 묻는 것 자체가 실패해도 "답 없음"으로 본다."""
+        try:
+            return self.source.probe(self.cfg.PROBE_NAMES)
+        except Exception:
+            return [{"name": n, "ok": False, "ms": 1000.0} for n in self.cfg.PROBE_NAMES]
+
+    def _tick_unreadable(self, now, probes):
+        """주 DNS의 숫자를 못 읽는 회차: 두 DNS의 조회 결과만 새로 적는다. 탐지·승인·복구 판단은 하지 않는다."""
+        sb = self._read_standby(now, probes)
+        self._watch_primary(now, probes, sb)
+        self._count_impact(now, probes, sb)
+        self._on_failover(now)
+        self._on_outage(now, probes, sb)
+        hits = self.hits_hist[-1][1] if self.hits_hist else 0
+        self._record(now, None, {"counts": {}}, probes, hits, {"anomalous": False}, sb)
+
+    def _watch_primary(self, now, probes, sb):
+        """주 DNS가 이름 전부에 답하지 않기 시작한 때와 다시 전부 답한 때를 기록한다. 정지 시연 중은 시연 기록이 따로 있다."""
+        ok = sum(1 for p in probes if p["ok"])
+        if self.down_since is None:
+            if ok == 0 and not (self.og and self.og["running"]):
+                self.down_since = now
+                self.impact_fresh = True       # 이름 조회 실패 시간을 이번 장애부터 새로 센다
+                self.ev("PRIMARY_DOWN", {"primary": config.LAB_DNS, "probe_ok": "%d/%d" % (ok, len(probes)),
+                                         "standby_probe_ok": sb["probe_ok"] if sb else None})
+        elif ok == len(probes):
+            self.ev("PRIMARY_UP", {"primary": config.LAB_DNS, "down_sec": round(now - self.down_since)})
+            self.down_since = None
 
     # ---- 예비 DNS 보기, 이름 조회 실패 시간 ----
     def _read_standby(self, now, probes):
@@ -834,6 +884,9 @@ class Engine:
                 "site": {"primary": {"ip": config.LAB_DNS, "name": config.host_name(config.LAB_DNS)},
                          "source": {"ip": config.CI_ROLE, "name": config.host_name(config.CI_ROLE)}},
                 "failover": self._failover_view(now),      # 전환 시험 (12-22). 시험 사용자가 없으면 None
+                # 주 DNS가 실제로 멈춤 (정지 시연이 아님). 평소에는 둘 다 None
+                "primary_down_sec": round(now - self.down_since) if self.down_since is not None else None,
+                "read_error": self.read_error,
                 "outage": self._outage_view(now),          # 주 DNS 정지 시연 (12-22). 설정으로 켜지 않았으면 None
             }
 

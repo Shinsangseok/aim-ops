@@ -267,6 +267,76 @@ def run_for(eng, clock, sec):
         clock.sleep(config.POLL_SEC)
 
 
+class PrimaryPowerOffTest(unittest.TestCase):
+    """주 DNS 서버가 실제로 꺼진 경우 (12-22): 통계·SSH·조회가 모두 안 된다. 화면이 끄기 전 값에 멈춰 있으면 안 된다."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def power(self, eng, world, on):
+        if not hasattr(self, "real"):
+            self.real = (world.counters, world.sources, world.probe, eng.blocker.hits)
+        if on:
+            world.counters, world.sources, world.probe, eng.blocker.hits = self.real
+            return
+
+        def dead(*a):
+            raise OSError("No route to host")
+        world.counters = world.sources = world.probe = eng.blocker.hits = dead
+
+    def test_screen_shows_primary_down_then_back(self):
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 40)
+        self.power(eng, world, False)
+        run_for(eng, clock, 60)
+        s = eng.snapshot()
+        n = len(config.PROBE_NAMES)
+        self.assertEqual(s["last"]["probe_ok"], "0/%d" % n)       # 끄기 전의 7/7에 멈춰 있지 않음
+        self.assertLessEqual(s["now"] - s["last"]["t"], 2 * config.POLL_SEC)
+        self.assertIsNone(s["last"]["qps"])                       # 못 읽은 숫자를 지어내지 않음
+        self.assertTrue(all(not p["ok"] and p["sb_ok"] for p in s["probes"]))
+        self.assertTrue(s["standby"]["ok"])
+        self.assertGreater(s["primary_down_sec"], 50)
+        self.assertEqual(s["impact"]["ha_sec"], 0)                # 두 DNS를 쓰는 곳은 실패 없음
+        self.assertGreater(s["impact"]["single_sec"], 50)
+        self.assertEqual(eng.state, "NORMAL")
+        self.assertIn("주 DNS가 지금 정상이 아니라", eng.outage_test("op")["error"])
+        k = kinds(eng)
+        self.assertEqual((k.count("READ_ERROR"), k.count("PRIMARY_DOWN")), (1, 1))   # 2초마다 같은 줄을 쌓지 않음
+        self.power(eng, world, True)
+        run_for(eng, clock, 40)
+        s = eng.snapshot()
+        self.assertEqual(s["last"]["probe_ok"], "%d/%d" % (n, n))
+        self.assertIsNotNone(s["last"]["qps"])
+        self.assertIsNone(s["primary_down_sec"])
+        self.assertIsNone(s["read_error"])
+        k = kinds(eng)
+        self.assertEqual((k.count("READ_OK"), k.count("PRIMARY_UP")), (1, 1))
+        self.assertNotIn("DETECTED", k)                           # 돌아온 직후의 숫자를 공격으로 보지 않음
+        self.assertTrue(eng.outage_test("op")["ok"])              # 시연도 다시 할 수 있음
+
+    def test_unreadable_numbers_do_not_mean_down(self):
+        eng, clock, world = quiet_engine(self)
+        run_for(eng, clock, 30)
+
+        def dead(*a):
+            raise RuntimeError("ssh sources 실패")
+        world.sources = dead                                      # DNS는 답하는데 숫자만 못 읽음
+        run_for(eng, clock, 20)
+        s = eng.snapshot()
+        self.assertTrue(all(p["ok"] for p in s["probes"]))
+        self.assertIsNone(s["primary_down_sec"])
+        self.assertIn("ssh sources", s["read_error"])
+        self.assertNotIn("PRIMARY_DOWN", kinds(eng))
+
+    def test_outage_demo_is_not_reported_as_real_failure(self):
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+        self.assertTrue(eng.outage_test("op")["ok"])
+        run_for(eng, clock, config.OUTAGE_SEC + 20)
+        self.assertNotIn("PRIMARY_DOWN", kinds(eng))
+
+
 class FailoverTestTest(unittest.TestCase):
     """지도 화면의 '전환 시험' 단추 (12-22, 가짜 숫자): 주 DNS가 시험 사용자의 질문만 버리면 예비 DNS가 받는지."""
 
