@@ -64,6 +64,66 @@ Pod ──▶ CoreDNS ──┬─ *.cluster.local → 직접 응답 (기존 그
    - `gitea.aim.internal` → `10.10.2.12`
    - `kubernetes.default...` → `10.96.0.1` (기존 기능이 깨지지 않았는지 확인)
 
+## 예비 DNS 추가 (이중화, 12-22)
+
+> 상태: **적용 전. 팀 승인 필요** (클러스터 전체 설정). 아래 명령은 같은 버전의 CoreDNS(1.12.0)와 견본 Corefile로 시험했고, 실제 클러스터에서는 [미검증].
+
+`aim.internal` 질문을 주 DNS(`10.10.2.16`)에 먼저 보내고, 답이 없을 때만 예비 DNS(`10.10.2.81`)에 보내게 한다. 바뀌는 것은 `forward` 한 줄이다.
+
+```
+aim.internal:53 {
+    errors
+    cache 30
+    forward . 10.10.2.16 10.10.2.81 {
+        policy sequential
+    }
+}
+```
+
+`policy sequential`(순서대로)을 꼭 함께 넣는다. 주소만 두 개 적으면 평소에도 질문의 절반이 예비 DNS로 간다(기본값이 "번갈아").
+
+**시험 결과** (CoreDNS 1.12.0, 가짜 DNS 두 대, 0.2초마다 질문 1건)
+
+| 상황 | 순서대로 (`policy sequential`) | 주소만 두 개 |
+|---|---|---|
+| 평소 | 전부 주 DNS | 주 10건, 예비 10건 |
+| 주 DNS가 답하지 않음 (질문이 버려짐) | 실패 0건. 처음 약 6초 동안은 질문마다 2초 늦고, 그 뒤로는 바로 예비 DNS가 답함 | 실패 0건. 비슷하게 늦어짐 |
+| 주 DNS 프로그램이 꺼짐 | 실패 0건, 늦어짐 없이 바로 예비 DNS | 실패 0건 |
+| 주 DNS 복구 | 약 1초 안에 다시 주 DNS | 계속 절반씩 |
+
+### 적용 (k8s-control에서, 5분)
+
+0. 사전 확인: CoreDNS 버전, 노드에서 예비 DNS에 닿는지 (`10.10.2.12`가 나와야 함)
+   ```bash
+   $K -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.containers[0].image}'; echo; dig @10.10.2.81 gitea.aim.internal +short
+   ```
+1. 백업
+   ```bash
+   $K -n kube-system get configmap coredns -o yaml > ~/coredns-backup-$(date +%Y%m%d)-ha.yaml
+   ```
+2. 새 Corefile 만들기 (아직 클러스터 변화 없음). 끝에 바뀐 세 줄이 보여야 한다
+   ```bash
+   $K -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | sed 's|^\( *\)forward \. 10\.10\.2\.16 *$|\1forward . 10.10.2.16 10.10.2.81 {\n\1    policy sequential\n\1}|' > /tmp/Corefile.new && grep -n -A2 '10.10.2.81' /tmp/Corefile.new
+   ```
+3. 미리 보기. `-` 줄은 `forward . 10.10.2.16` 하나, `+` 줄은 위의 세 줄뿐이어야 한다
+   ```bash
+   $K -n kube-system create configmap coredns --from-file=Corefile=/tmp/Corefile.new --dry-run=client -o yaml | $K diff -f -
+   ```
+4. 적용
+   ```bash
+   ls -l ~/coredns-backup-*-ha.yaml && $K -n kube-system create configmap coredns --from-file=Corefile=/tmp/Corefile.new --dry-run=client -o yaml | $K apply -f -
+   ```
+5. 반영 확인 (1~2분 뒤 `Reloading complete`). 오류가 보이면 바로 **되돌리기**
+   ```bash
+   $K -n kube-system logs -l k8s-app=kube-dns --tail=3 --prefix
+   ```
+6. 조회 (`10.10.2.12`, `10.96.0.1`)
+   ```bash
+   DNSIP=$($K -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}'); dig @$DNSIP gitea.aim.internal +short; dig @$DNSIP kubernetes.default.svc.cluster.local +short
+   ```
+
+되돌릴 때는 1번에서 만든 백업 파일로 아래 "되돌리기"를 한다.
+
 ## 되돌리기
 ```bash
 $K apply -f ~/coredns-backup-<날짜>.yaml
@@ -71,5 +131,5 @@ $K apply -f ~/coredns-backup-<날짜>.yaml
 
 ## 주의
 - 오타가 있으면 reload는 실패하고 **기존 설정으로 계속 동작**한다. 하지만 그 상태로 CoreDNS Pod가 재시작되면(노드 재부팅 등) 뜨지 못해 **클러스터 전체 이름 조회가 멈춘다.** 5번 로그 확인을 빼먹지 않는다
-- server-dns가 꺼져 있으면 `aim.internal` 조회만 실패하고 나머지 이름은 영향 없다
+- server-dns가 꺼져 있으면 `aim.internal` 조회만 실패하고 나머지 이름은 영향 없다 (예비 DNS를 추가한 뒤에는 예비 DNS가 답함)
 - **이미지 받기는 별개:** 이미지 pull은 Pod가 아니라 노드(containerd)가 하며 노드는 CoreDNS를 쓰지 않는다. `zot.aim.internal` 같은 레지스트리 이름을 쓰려면 노드의 DNS 설정(또는 containerd 설정)을 따로 해야 한다
