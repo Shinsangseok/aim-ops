@@ -535,6 +535,29 @@ class OutageDemoTest(unittest.TestCase):
         self.assertLess(done["cut_sec"], config.OUTAGE_SEC)
         self.assertIn(done["cut_sec"], (10, 10 + config.POLL_SEC))
 
+    def test_press_right_after_the_deadline_is_not_recorded_as_a_person_release(self):
+        """기한이 지난 직후(관제가 다음 회차를 돌기 전)에 '바로 복구'가 눌려도 사람이 푼 것으로 기록하지 않는다.
+        12-22 운영 2회차: 31초에 눌린 단추 때문에 결과가 '사람이 바로 복구시킴'으로 남았다."""
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+        self.assertTrue(eng.outage_test("op")["ok"])
+        run_for(eng, clock, config.OUTAGE_SEC)                    # 마지막 회차는 기한 2초 전. 지금 시각이 기한
+        view = eng.snapshot()["outage"]
+        self.assertEqual((view["phase"], view["left_sec"]), ("cut", 0))   # 화면은 아직 '정지 중 · 남은 0초'
+        clock.sleep(1)                                            # 기한을 1초 넘김. 회차는 아직 돌지 않음
+        self.assertGreater(clock.now(), eng.og["cut_until"])
+        res = eng.outage_stop("op")
+        self.assertFalse(res["ok"])
+        self.assertIn("이미 끝남", res["error"])
+        run_for(eng, clock, 30)
+        done = self.data(eng, "OUTAGE_DONE")
+        self.assertEqual(done["cut_sec"], config.OUTAGE_SEC)      # 정지 시간은 주 DNS의 기한
+        self.assertIn("정지 시간 끝", done["why"])
+        self.assertNotIn("사람", done["why"])
+        rel = next(e for e in eng.audit.events if e["kind"] == "OUTAGE_RELEASED")
+        self.assertEqual(rel["actor"], "system")
+        self.assertTrue(done["recovered"])
+
 
 class ProberTest(unittest.TestCase):
     """정상 조회 확인이 이름을 한꺼번에 묻는지 (12-22). DNS가 전혀 답하지 않아도 관제의 한 회차가 길어지지 않게."""

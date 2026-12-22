@@ -513,7 +513,14 @@ class Engine:
                 return {"ok": False, "error": "진행 중인 주 DNS 정지 시연 없음"}
             if og["released"] is not None:
                 return {"ok": False, "error": "이미 풀렸음 · 주 DNS 복구 확인 중"}
-            self._release_outage(self.clock.now(), "사람이 바로 복구시킴", actor=operator)
+            now = self.clock.now()
+            if now >= og["cut_until"]:
+                # 기한이 이미 지났다: 주 DNS에서 스스로 풀린 것이므로 사람이 푼 것으로 기록하지 않는다.
+                # 12-22 운영 2회차: 기한 직후(31초)에 이 단추가 눌려 결과가 "사람이 바로 복구시킴"으로 남았다.
+                # (관제는 2초마다 보므로, 기한이 지난 뒤 다음 회차까지 잠깐 단추가 눌리는 상태로 남는다)
+                self._release_outage(now, None)
+                return {"ok": False, "error": "정지 시간이 이미 끝남 · 주 DNS 복구 확인 중"}
+            self._release_outage(now, "사람이 바로 복구시킴", actor=operator)
             return {"ok": True}
 
     def _release_outage(self, now, why, actor="system"):

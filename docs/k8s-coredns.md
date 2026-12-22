@@ -67,7 +67,9 @@ Pod ──▶ CoreDNS ──┬─ *.cluster.local → 직접 응답 (기존 그
 ## 예비 DNS 추가 (이중화, 12-22)
 
 > 상태: **적용 완료 (2026-12-22).** 0~6번 결과가 모두 예상과 같았음: 버전 1.12.0, 예비 DNS 조회 `10.10.2.12`, 미리 보기에서 `-` 한 줄 `+` 세 줄, CoreDNS 파드 2개 모두 `Reloading complete`(두 파드의 설정 값이 같고 그 뒤 오류 줄 없음), 조회 `10.10.2.12`와 `10.96.0.1`. 백업은 k8s-control `~rocky/coredns-backup-20261222-ha.yaml`.
-> 아직 못 본 것: 이 클러스터에서 주 DNS가 실제로 멈췄을 때 예비 DNS로 넘어가는 모습 [미검증]. 12-22 12:24의 주 DNS 정지 시연(30초)에서는 파드 쪽 질문을 따로 보지 않았다. 다음 실행 때 정지 중에 k8s-control에서 CoreDNS로 내부 이름을 조회해 확인한다. 같은 버전으로 한 미리 시험 결과는 아래 표.
+> **주 DNS가 멈췄을 때의 확인 (12-22 13:54):** 주 DNS 정지 시연(30초) 중에 k8s-control에서 CoreDNS(`10.96.0.10`)로 2초마다 조회. 받은 11줄 모두 응답, 실패 0건. 정지 시작 뒤 3번은 각각 약 2초, 그 뒤 2~3밀리초. 파드 안 프로그램에서 직접 재지는 않음. 같은 버전으로 한 미리 시험 결과는 아래 표.
+> 확인할 때는 매번 새 이름을 묻는다. CoreDNS가 답을 30초 기억해 두므로(`cache 30`), 실제 이름을 물으면 기억해 둔 답이 나와 넘어갔는지 알 수 없다. 없는 이름의 답 `NXDOMAIN`도 DNS가 답한 것이다.
+> `for i in $(seq 1 20); do echo -n "$(date +%T) "; dig @10.96.0.10 podcheck-$RANDOM.aim.internal +time=5 +tries=1 | grep -oE "status: [A-Z]+|Query time: [0-9]+ msec|timed out" | tr '\n' ' '; echo; sleep 2; done`
 > 3번 미리 보기 명령은 `--from-file`이다 (`--form-file`로 치면 `unknown flag` 오류가 나고 아무것도 바뀌지 않음).
 
 `aim.internal` 질문을 주 DNS(`10.10.2.16`)에 먼저 보내고, 답이 없을 때만 예비 DNS(`10.10.2.81`)에 보내게 한다. 바뀌는 것은 `forward` 한 줄이다.

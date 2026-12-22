@@ -894,8 +894,10 @@ const LiveSource = {
     ob.style.display = O ? "" : "none";      /* 관제를 --outage-demo 로 켰을 때만 보임 */
     if (O){
       /* 정지 중에 누르면 바로 풀림. 안 눌러도 기한이 지나면 주 DNS에서 스스로 풀림 */
-      ob.textContent = O.running ? (O.phase === "cut" ? `주 DNS 바로 복구 (남은 ${O.left_sec}초)` : "주 DNS 복구 확인 중") : `주 DNS 정지 (실제 · ${O.cut_sec}초)`;
-      ob.disabled = O.running ? O.phase !== "cut" : !(st === "NORMAL" && !s.learning && V.phase === "normal" && SB && SB.ok && pOk === tot && !busy);
+      /* 남은 0초: 주 DNS에서는 이미 풀리는 때. 관제가 다음 회차에 확인할 때까지 단추를 잠가, 그 사이의 누름이 "사람이 복구"로 남지 않게 함 (12-22) */
+      const oCut = O.running && O.phase === "cut" && O.left_sec > 0;
+      ob.textContent = O.running ? (oCut ? `주 DNS 바로 복구 (남은 ${O.left_sec}초)` : "주 DNS 복구 확인 중") : `주 DNS 정지 (실제 · ${O.cut_sec}초)`;
+      ob.disabled = O.running ? !oCut : !(st === "NORMAL" && !s.learning && V.phase === "normal" && SB && SB.ok && pOk === tot && !busy);
     }
     $("bApprove").disabled = !((st === "PENDING_APPROVAL" && !quiet) || st === "PENDING_EXTEND");
     $("bApprove").textContent = st === "PENDING_EXTEND" ? "연장 승인" : "해결 (승인)";
