@@ -36,5 +36,6 @@ dns_records:
   - { name: argocd,  ip: "10.10.2.12" }   # k8s Argo CD (server-ci Nginx → NodePort 32619 HTTPS, 테스트)
   - { name: mlflow,  ip: "10.10.2.12" }   # [추가 12-21] MLflow (server-ci Nginx → NodePort 32621, VPN 전용)
   - { name: monitor, ip: "10.10.2.60" }   # [추가 12-22] 관제 화면 (http://monitor.aim.internal, VPN 전용)
+  - { name: demo,    ip: "10.10.2.60" }   # [추가 12-22] 통합 대시보드 내부판 (http://demo.aim.internal, VPN 전용). 관제 서버가 함께 내줌
   # 위치 확정 후 추가
   # - { name: s3,    ip: "" }

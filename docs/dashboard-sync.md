@@ -4,7 +4,7 @@
 
 ## 한 줄 설명
 
-server-dns가 30초마다 대시보드 저장소를 들여다보고, 바뀐 것이 있으면 로드밸런서 두 대에 새 파일을 가져다 놓는 예약 작업이다.
+server-dns가 30초마다 대시보드 저장소를 들여다보고, 바뀐 것이 있으면 로드밸런서 두 대(공개판)와 관제 서버(내부판)에 새 파일을 가져다 놓는 예약 작업이다.
 
 ## 왜 이렇게 했나
 
@@ -19,10 +19,30 @@ server-dns가 30초마다 대시보드 저장소를 들여다보고, 바뀐 것�
 | 공개 주소 | https://aimdemo.duckdns.org/ |
 | 저장소 | Gitea `sangseok/aim-dashboard` (main, 공개 저장소) |
 | 실행하는 서버 | server-dns (10.10.2.16) |
-| 반영 대상 | server-lb (10.10.1.52), server-lb-b (10.10.1.105) 의 `/usr/share/nginx/html/aim-dashboard` |
+| 반영 대상 (공개판) | server-lb (10.10.1.52), server-lb-b (10.10.1.105) 의 `/usr/share/nginx/html/aim-dashboard` |
+| 반영 대상 (내부판) | server-monitor (10.10.2.60) 의 `/opt/aim-dashboard` |
+| 내부 주소 | http://demo.aim.internal/ (VPN 전용). 이름 등록 전에는 http://monitor.aim.internal/dash/ |
 | 실행 간격 | 30초 (systemd 타이머) |
 | 접속 방법 | 계정 rocky, 키 `/home/rocky/.ssh/aim-ansible` (Ansible과 같은 것) |
 | 상태 보관 | server-dns의 `/home/rocky/.aim-dashboard-sync` |
+
+## 공개판과 내부판
+
+같은 저장소의 같은 파일이 두 곳에 올라간다. 어디서 열었는지에 따라 시나리오 3의 동작이 갈린다.
+
+| | 공개판 | 내부판 |
+|---|---|---|
+| 주소 | https://aimdemo.duckdns.org/ | http://demo.aim.internal/ |
+| 볼 수 있는 사람 | 누구나 | VPN을 켠 팀원 |
+| 파일을 내주는 곳 | 로드밸런서 두 대 (Nginx) | 관제 서버 (관제 프로그램 dns-guard) |
+| 시나리오 3 | 시뮬레이션 (예시 숫자) | 관제 프로그램의 실제 상태 |
+| 단추 | 화면만 바뀜 | 관제 프로그램에 실제 명령 (운영자 이름을 처음 한 번 물음) |
+| 시나리오 1, 2, 4 | 시뮬레이션 | 시뮬레이션 (상태를 내주는 곳이 아직 없음) |
+
+- 내부판은 관제 프로그램이 대시보드 파일도 함께 내주는 방식이다. 화면과 상태(`/api/state`)가 같은 주소에서 나오므로 보안 그룹과 server-ci Nginx를 고치지 않았다.
+- 대시보드는 열릴 때 같은 주소의 `/api/state`를 한 번 읽어 본다. 답이 오면 실제 연동, 없으면 시뮬레이션이다. 그래서 저장소에는 내부 주소가 들어가지 않는다.
+- 기존 관제 화면은 그대로다: http://monitor.aim.internal/ (지도), `/panel` (글자). 거부, 장애 중지 같은 세부 단추는 여기에 있다.
+- 관제 쪽 코드: `poc/dns-guard/control/web.py`의 `dash_file`, `config.py`의 `DASH_DIR`. 대시보드 쪽: 저장소의 `scenarios/scenario3.js` 맨 위 `mapState`, `act`.
 
 ## 추가한 것 (되돌릴 때 이 목록대로 지운다)
 
@@ -32,6 +52,8 @@ server-dns가 30초마다 대시보드 저장소를 들여다보고, 바뀐 것�
 | server-dns | `/usr/local/bin/aim-dashboard-sync` |
 | server-dns | `/etc/systemd/system/aim-dashboard-sync.service`, `aim-dashboard-sync.timer` |
 | 로드밸런서 두 대 | `/usr/share/nginx/html/aim-dashboard/` (화면 파일) |
+| server-monitor | `/opt/aim-dashboard/` (화면 파일, `monitor.yml`이 폴더를 만듦) |
+| 내부 DNS | `demo` → 10.10.2.60 (`group_vars/dns.yml`) |
 | 로드밸런서 두 대 | `/etc/nginx/conf.d/aimdemo-http.conf`, `aimdemo-https.conf` |
 | 로드밸런서 두 대 | `/etc/nginx/ssl/aimdemo.duckdns.org/` (인증서, 약 2027-03-22 만료, 자동 갱신 안 됨) |
 

@@ -66,6 +66,7 @@ BIND 자체도 `allow-query { 10.10.0.0/16 }`으로 한 번 더 제한한다 (`g
 | 수신 | TCP | 2222 | 보안 그룹 `sg-vpn` | **2026-12-15 추가.** VPN 사용자 → Gitea SSH(git clone) |
 | 수신 | TCP | 22 | 보안 그룹 `sg-bastion` | 관리 SSH |
 | 수신 | TCP | 22 | `10.10.2.16/32` (server-dns) | **2026-12-16 추가.** Ansible 제어 노드 → server-ci (`ansible/inventory-all.ini`) |
+| 수신 | TCP | 3000 | `10.10.2.16/32` (server-dns) | **2026-12-22 추가.** server-dns → Gitea 웹. 대시보드 저장소를 30초마다 읽음 (`docs/dashboard-sync.md`) |
 | 수신 | TCP | 3000, 2222, 5000, 9100 | `10.10.3.0/24` | k8s → Gitea(웹·SSH), 5000, node exporter |
 | 송신 | 임의 | - | `0.0.0.0/0`, `::/0` | 기본 |
 
@@ -137,3 +138,4 @@ Jenkins(8080)는 12-15 오후 포트를 공개해 VPN에서 접속된다 (V17). 
 | 2026-12-21 | sg-monitor | 생성 (`임의 ← sg-vpn`, `TCP 22 ← 10.10.2.16/32`, 송신 기본). 관제 서버 server-monitor(10.10.2.60)에 연결 |
 | 2026-12-21 | sg-dns | `TCP 8053 ← 10.10.2.60/32`, `TCP 22 ← 10.10.2.60/32` 추가 (관제가 통계를 읽고 처리기를 부름) |
 | 2026-12-21 | sg-dns, sg-lab | 시연용: `sg-dns`에 `UDP 53 ← 10.10.10.20/32`, `sg-lab`에 송신 `UDP 53 → 10.10.2.16/32`와 수신 `TCP 22 ← 10.10.2.60/32`. 시연이 끝나면 세 줄을 지움 |
+| 2026-12-22 | sg-ci | `TCP 3000 ← 10.10.2.16/32` 추가 (server-dns가 Gitea의 대시보드 저장소를 읽음, `docs/dashboard-sync.md`) |

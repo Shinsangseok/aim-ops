@@ -6,9 +6,9 @@
 # 멈추기: sudo systemctl disable --now aim-dashboard-sync.timer
 set -u
 URL=http://10.10.2.12:3000/sangseok/aim-dashboard/archive/main.tar.gz
-HOSTS="10.10.1.105 10.10.1.52"
+# 반영 대상 (주소:폴더). 로드밸런서 두 대 = 공개판, 관제 서버 = 내부판(demo.aim.internal, VPN 전용)
+TARGETS="10.10.1.105:/usr/share/nginx/html/aim-dashboard 10.10.1.52:/usr/share/nginx/html/aim-dashboard 10.10.2.60:/opt/aim-dashboard"
 KEY=/home/rocky/.ssh/aim-ansible
-DEST=/usr/share/nginx/html/aim-dashboard
 D=/home/rocky/.aim-dashboard-sync
 
 mkdir -p "$D" && cd "$D" || exit 1
@@ -18,10 +18,11 @@ rm -rf new && mkdir new && tar -xzf new.tar.gz -C new --strip-components=1 || { 
 SUM=$(cd new && find . -type f -exec sha256sum {} + | sort -k2 | sha256sum | cut -d' ' -f1)
 
 RC=0
-for h in $HOSTS; do
+for t in $TARGETS; do
+  h=${t%%:*}; DEST=${t#*:}
   [ "$(cat "done-$h" 2>/dev/null)" = "$SUM" ] && continue
   if ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new "rocky@$h" \
-      "sudo tar -xzf - -C $DEST --strip-components=1 --exclude=README.md --no-same-owner && sudo restorecon -R $DEST" < new.tar.gz; then
+      "sudo mkdir -p $DEST && sudo tar -xzf - -C $DEST --strip-components=1 --exclude=README.md --no-same-owner && sudo restorecon -R $DEST" < new.tar.gz; then
     echo "$SUM" > "done-$h"; echo "반영 완료: $h (${SUM:0:12})"
   else
     echo "반영 실패: $h (다음 실행 때 다시 시도)"; RC=1

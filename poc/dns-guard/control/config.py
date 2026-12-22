@@ -116,6 +116,14 @@ WEB_PORT = int(os.environ.get("DNSGUARD_WEB_PORT", "8080"))   # 기본 8080. 운
 # 화면 파일은 docs/dns-security/demo-ha.html 하나다. 관제 VM에 poc/dns-guard만 복사했다면 그 파일을 control/ha.html로 복사한다.
 HA_PAGE_PATHS = ["control/ha.html", "../../docs/dns-security/demo-ha.html"]   # poc/dns-guard 폴더 기준, 먼저 있는 것을 씀
 
+# ---- 통합 대시보드 (12-22) ----
+# 팀 통합 대시보드(Gitea aim-dashboard 저장소) 파일이 놓인 폴더. 관제는 이 폴더의 파일을 그대로 내주기만 한다.
+#   http://demo.aim.internal/          이 이름으로 부르면 대시보드가 첫 화면 (DNS에 demo → 관제 서버 등록)
+#   http://monitor.aim.internal/dash/  이름 등록 전에도 볼 수 있는 주소
+# 대시보드의 시나리오 3이 같은 주소의 /api/state 를 읽고 /api/<버튼> 으로 단추를 보낸다. 폴더가 없으면 이 기능은 꺼진 것과 같다.
+DASH_DIR = os.environ.get("DNSGUARD_DASH_DIR", "/opt/aim-dashboard")
+DASH_HOSTS = ("demo.",)       # Host 가 이 글자로 시작하면 대시보드를 첫 화면으로
+
 # ---- 기록 ----
 DB_PATH = "dnsguard.sqlite"
 RECORD_PATH = "run-record.jsonl"

@@ -4,6 +4,7 @@
 - GET  /ha          지도 화면 (옛 주소, 같은 화면)
 - GET  /panel       글자 화면 (표 위주)
 - GET  /api/state   지금 상태(JSON)
+- GET  /dash/...    팀 통합 대시보드 파일 (config.DASH_DIR 폴더를 그대로 내줌). demo.aim.internal 로 부르면 이것이 첫 화면
 - POST /api/<버튼>  approve / reject / unblock / close / inject / stop_inject / failover_test / failover_stop
                     / outage_test / outage_stop (주 DNS 정지 시연. 관제를 --outage-demo 로 켰을 때만 동작)
   버튼은 시작할 때 터미널에 찍힌 승인 코드와 운영자 이름이 있어야 동작한다.
@@ -35,6 +36,31 @@ def ha_page():
     return None
 
 
+DASH_TYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+              ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
+              ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".ico": "image/x-icon", ".webp": "image/webp"}
+
+
+def dash_file(rel: str):
+    """통합 대시보드 폴더의 파일 하나를 읽는다. (내용, 종류) 또는 None.
+    폴더 밖은 읽지 않는다: 경로 조각에 .. 이나 숨김 이름이 있으면 거절, 정해진 종류의 파일만, 실제 위치가 폴더 안인지 다시 확인."""
+    rel = rel.split("?")[0].split("#")[0].lstrip("/") or "index.html"
+    if rel.endswith("/"):
+        rel += "index.html"
+    parts = rel.split("/")
+    if any(p in ("", "..") or p.startswith(".") or "\\" in p or "\0" in p for p in parts):
+        return None
+    ctype = DASH_TYPES.get(os.path.splitext(rel)[1].lower())
+    if ctype is None:
+        return None
+    root = os.path.realpath(config.DASH_DIR)
+    path = os.path.realpath(os.path.join(root, *parts))
+    if not path.startswith(root + os.sep) or not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        return f.read(), ctype
+
+
 def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, banner: str = ""):
     """화면 서버를 백그라운드로 켠다. 승인 코드는 켤 때마다 새로 만든다. 터미널에 찍고, 화면에도 자동으로 채워 준다 (시연 편의)."""
     token = secrets.token_hex(4)
@@ -55,6 +81,21 @@ def serve(engine, host: str = config.WEB_HOST, port: int = config.WEB_PORT, bann
 
         def do_GET(self):
             """화면은 1초마다 /api/state를 읽어 다시 그린다 (아래 PAGE의 refresh)."""
+            # 통합 대시보드: demo.aim.internal 로 부르면 /api/ 를 뺀 모든 주소가 대시보드 파일, 다른 이름에서는 /dash/ 아래
+            dash_host = self.headers.get("Host", "").lower().startswith(config.DASH_HOSTS)
+            rel = None
+            if self.path.split("?")[0] == "/dash":
+                self.send_response(301); self.send_header("Location", "/dash/"); self.send_header("Content-Length", "0")
+                return self.end_headers()
+            if self.path.startswith("/dash/"):
+                rel = self.path[len("/dash/"):]
+            elif dash_host and not self.path.startswith("/api/"):
+                rel = self.path
+            if rel is not None:
+                found = dash_file(rel)
+                if found is None:
+                    return self._send(404, "대시보드 파일이 없습니다.".encode(), "text/plain; charset=utf-8")
+                return self._send(200, found[0], found[1])
             if self.path == "/" or self.path.split("?")[0] == "/ha":
                 # 지도 화면을 기본(/)으로. /ha 주소도 그대로 둬서 옛 링크가 깨지지 않게 함.
                 page = ha_page()

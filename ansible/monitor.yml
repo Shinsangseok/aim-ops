@@ -46,6 +46,7 @@
         - { path: "{{ dnsguard_dir }}", mode: "0755" }
         - { path: "{{ dnsguard_etc }}", mode: "0755" }
         - { path: "{{ dnsguard_etc }}/keys", mode: "0700" }
+        - { path: /opt/aim-dashboard, mode: "0755" }   # 통합 대시보드 파일 자리. 내용은 server-dns의 aim-dashboard-sync가 채움 (docs/dashboard-sync.md)
         - { path: /root/.ssh, mode: "0700" }
 
     - name: 관제 프로그램 복사 (poc/dns-guard/control)
