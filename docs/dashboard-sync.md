@@ -21,7 +21,7 @@ server-dns가 30초마다 대시보드 저장소를 들여다보고, 바뀐 것�
 | 실행하는 서버 | server-dns (10.10.2.16) |
 | 반영 대상 (공개판) | server-lb (10.10.1.52), server-lb-b (10.10.1.105) 의 `/usr/share/nginx/html/aim-dashboard` |
 | 반영 대상 (내부판) | server-monitor (10.10.2.60) 의 `/opt/aim-dashboard` |
-| 내부 주소 | http://demo.aim.internal/ (VPN 전용). 이름 등록 전에는 http://monitor.aim.internal/dash/ |
+| 내부 주소 | http://demo.aim.internal/ (VPN 전용) |
 | 실행 간격 | 30초 (systemd 타이머) |
 | 접속 방법 | 계정 rocky, 키 `/home/rocky/.ssh/aim-ansible` (Ansible과 같은 것) |
 | 상태 보관 | server-dns의 `/home/rocky/.aim-dashboard-sync` |
@@ -43,8 +43,9 @@ server-dns가 30초마다 대시보드 저장소를 들여다보고, 바뀐 것�
 
 - 관제 프로그램은 내부에 그대로 있다. 로드밸런서는 `aimdemo` 주소의 `/api/` 요청만 관제 서버(10.10.2.60:80)로 넘긴다. 관제 서버는 인터넷에 직접 나오지 않는다.
 - 대시보드는 열릴 때 같은 주소의 `/api/state`를 한 번 읽어 본다. 답이 오면 실제 연동, 없으면 시뮬레이션이다. 그래서 저장소에는 내부 주소가 들어가지 않는다.
-- 단추를 처음 누르면 운영자 이름을 한 번 묻는다(기록용, 확인 절차 아님). 승인 코드는 관제가 상태에 실어 주므로 화면이 알아서 채운다.
-- 기존 관제 화면은 그대로다: http://monitor.aim.internal/ (지도), `/panel` (글자). 거부, 장애 중지 같은 세부 단추는 여기에 있다.
+- 단추를 눌러도 운영자 이름을 묻지 않는다. 브라우저마다 `web-xxxx` 이름을 한 번 만들어 기억하고 관제 기록에 그 이름으로 남긴다. 승인 코드는 관제가 상태에 실어 주므로 화면이 알아서 채운다.
+- 예전 관제 화면(`monitor.aim.internal`)의 단추와 상세는 12-22에 시나리오 3으로 옮겼다: 전환 시험, 주 DNS 정지, 장애 중지, 속도 제한 해제, 거부, 사건 종료, 그리고 "관제 상세" 칸(분석, 조치안 안전 검사, 복구 확인 3가지, 이름별 조회).
+- `monitor.aim.internal` 이름은 12-22에 내부 DNS에서 지웠다. 예전 화면은 지우지 않았으므로 비상시 VPN에서 서버 주소로 열 수 있다: http://10.10.2.60/ (지도), `/panel` (글자). 이름을 되살리려면 `group_vars/dns.yml`의 주석 줄을 되살리고 `dns.yml` 실행. 화면이 돌아가던 모습은 `docs/dns-security/images/monitor-1222.gif`.
 - 관제 쪽 코드: `poc/dns-guard/control/web.py`의 `dash_file`, `config.py`의 `DASH_DIR`. 대시보드 쪽: 저장소의 `scenarios/scenario3.js` 맨 위 `mapState`, `act`.
 
 ### 공개판을 열어 두는 동안 알아 둘 것
