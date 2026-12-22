@@ -241,8 +241,9 @@ class StandbyTest(unittest.TestCase):
         self.assertEqual(snap["impact"]["single_sec"], snap["impact"]["ha_sec"])   # 예비도 답이 없으면 차이가 없음
 
 
-def quiet_engine(case, standby=True, down=False):
-    """공격이 없는 가짜 실험망 + (선택) 가짜 예비 DNS와 가짜 시험 사용자. 전환 시험만 따로 볼 때 쓴다."""
+def quiet_engine(case, standby=True, down=False, outage=False):
+    """공격이 없는 가짜 실험망 + (선택) 가짜 예비 DNS와 가짜 시험 사용자. 전환 시험만 따로 볼 때 쓴다.
+    outage=True면 '주 DNS 정지' 단추를 켠 관제 (main.py --outage-demo 와 같음)."""
     from control.ai import NoAI
     from control.audit import Audit
     from control.clock import SimClock
@@ -250,7 +251,7 @@ def quiet_engine(case, standby=True, down=False):
     from control.sources import FakeBlocker, FakeInjector, FakeStandby, FakeTester, FakeWorld
     clock = SimClock()
     world = FakeWorld(clock, {"attacks": []})
-    cfg = config.Override(STANDBY_DNS=sim.FAKE_STANDBY) if standby else config
+    cfg = config.Override(STANDBY_DNS=sim.FAKE_STANDBY, OUTAGE_DEMO=outage) if standby else config
     audit = Audit(os.path.join(case.tmp, "ft.sqlite"), os.path.join(case.tmp, "ft.jsonl"), {"run_id": "ft"})
     case.addCleanup(audit.close)
     sb = FakeStandby(world, down=down) if standby else None
@@ -350,3 +351,153 @@ class FailoverTestTest(unittest.TestCase):
         self.assertFalse(eng.failover_test("op")["ok"])
         self.assertIn("FAILOVER_ERROR", kinds(eng))
         self.assertFalse(eng.snapshot()["failover"]["running"])   # 시험 사용자를 돌리지 않음
+
+
+class OutageDemoTest(unittest.TestCase):
+    """지도 화면의 '주 DNS 정지' 단추 (12-22, 가짜 숫자): 주 DNS가 모든 질문을 잠깐 버리면 예비 DNS가 이어받고,
+    기한이 지나면 사람 손 없이 주 DNS로 돌아오는지. 평소에는 꺼져 있어야 한다."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def data(self, eng, kind):
+        return next(e for e in eng.audit.events if e["kind"] == kind)["data"]
+
+    def test_off_unless_turned_on(self):
+        self.assertFalse(config.OUTAGE_DEMO)                      # 기본값은 끔
+        eng, clock, world = quiet_engine(self)                    # 예비 DNS는 있지만 정지 시연은 켜지 않음
+        run_for(eng, clock, 30)
+        self.assertIsNone(eng.snapshot()["outage"])               # 화면에 단추가 없음
+        self.assertIn("켜져 있지 않음", eng.outage_test("op")["error"])
+        self.assertEqual(world.out_until, 0.0)                    # 주 DNS에 명령을 보내지 않음
+        self.assertNotIn("OUTAGE_TEST", kinds(eng))
+        eng, clock, world = quiet_engine(self, standby=False)
+        run_for(eng, clock, 30)
+        self.assertIsNone(eng.snapshot()["outage"])               # 예비 DNS 없이는 켤 수 없음
+
+    def test_standby_takes_over_and_primary_comes_back_by_itself(self):
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+        base = eng.det.base_qps
+        self.assertEqual(eng.snapshot()["outage"], {"running": False, "cut_sec": config.OUTAGE_SEC})
+        self.assertTrue(eng.outage_test("op")["ok"])
+        run_for(eng, clock, 14)
+        snap = eng.snapshot()
+        view = snap["outage"]
+        self.assertTrue(view["running"])
+        self.assertEqual(view["phase"], "cut")
+        self.assertTrue(view["down"])                             # 주 DNS: 정상 조회 0건
+        self.assertEqual(snap["last"]["probe_ok"], "0/%d" % len(config.PROBE_NAMES))
+        self.assertTrue(snap["standby"]["ok"])                    # 예비 DNS는 전부 답함
+        self.assertTrue(view["switched"])                         # 사용자 질문이 예비 DNS로 넘어옴 (사람 승인 없음)
+        self.assertEqual(eng.state, "NORMAL")
+        run_for(eng, clock, 60)
+        k = kinds(eng)
+        order = ["OUTAGE_TEST", "OUTAGE_DOWN", "OUTAGE_SWITCHED", "OUTAGE_RELEASED", "OUTAGE_DONE"]
+        idx = [k.index(x) for x in order]
+        self.assertEqual(idx, sorted(idx))
+        done = self.data(eng, "OUTAGE_DONE")
+        self.assertTrue(done["recovered"])                        # 주 DNS가 다시 전부 답함
+        self.assertIn(done["cut_sec"], (config.OUTAGE_SEC, config.OUTAGE_SEC + config.POLL_SEC))
+        self.assertEqual(done["impact_ha_sec"], 0)                # 두 DNS를 쓰는 곳: 실패 시간 0
+        self.assertGreaterEqual(done["impact_single_sec"], config.OUTAGE_SEC - 2 * config.POLL_SEC)   # 주 DNS만 쓰는 곳: 정지 시간만큼
+        self.assertGreater(done["sb_max_qps"], 5)                 # VPN 사용자 질문(가짜 초당 15건)이 넘어옴
+        self.assertGreater(done["dropped"], 0)
+        self.assertEqual(self.data(eng, "OUTAGE_RELEASED")["why"], "정지 시간 끝")
+        self.assertLessEqual(world.out_until, clock.now())        # 주 DNS의 버림이 남지 않음
+        self.assertEqual(world.probe(config.PROBE_NAMES)[0]["ok"], True)
+        # 공격 대응 쪽은 그대로: 사건으로 올라가지 않고, 공격으로 버린 수도 0
+        self.assertNotIn("DETECTED", k)
+        self.assertEqual(eng.blocker.hits(), 0)
+        # 정지 중의 0에 가까운 값을 평소 값으로 배우지 않음 → 돌아온 평소 질문을 폭주로 보지 않음
+        self.assertGreater(eng.det.base_qps, base * 0.9)
+        view = eng.snapshot()["outage"]
+        self.assertFalse(view["running"])
+        self.assertTrue(view["recovered"])                        # 끝난 뒤에도 마지막 결과를 화면에 줌
+        self.assertEqual(view["impact"]["ha_sec"], 0)
+
+    def test_refused_when_it_should_not_run(self):
+        eng, clock, _ = quiet_engine(self, outage=True)
+        run_for(eng, clock, 4)
+        self.assertIn("평소 상태", eng.outage_test("op")["error"])           # 평소 값 측정 중
+        run_for(eng, clock, 30)
+        self.assertTrue(eng.failover_test("op")["ok"])
+        self.assertIn("전환 시험이 진행 중", eng.outage_test("op")["error"])  # 전환 시험과 겹치지 않음
+        eng.failover_stop("op")
+        self.assertTrue(eng.outage_test("op")["ok"])
+        self.assertIn("이미 진행 중", eng.outage_test("op")["error"])        # 두 번 누름
+        self.assertIn("정지 시연이 진행 중", eng.failover_test("op")["error"])
+        self.assertIn("정지 시연이 진행 중", eng.inject("op")["error"])      # 정지 중에는 공격 시연을 시작하지 않음
+
+        eng, clock, world = quiet_engine(self, down=True, outage=True)
+        run_for(eng, clock, 30)
+        self.assertIn("예비 DNS가 모든 이름에 답하지", eng.outage_test("op")["error"])   # 예비가 꺼져 있으면 멈추지 않음
+        self.assertEqual(world.out_until, 0.0)
+        self.assertNotIn("OUTAGE_TEST", kinds(eng))
+
+        eng = sim.run_scenario("reject", self.tmp, quiet=True, no_ai=True, standby=True, outage_demo=True)
+        self.assertEqual(eng.state, "NEEDS_OPERATOR")
+        self.assertIn("평소 상태", eng.outage_test("op")["error"])           # 사건 처리 중
+
+    def test_restore_button_releases_at_once(self):
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+        self.assertFalse(eng.outage_stop("op")["ok"])             # 진행 중인 정지가 없으면 거절
+        eng.outage_test("op")
+        run_for(eng, clock, 6)
+        self.assertGreater(world.out_until, clock.now())
+        self.assertTrue(eng.outage_stop("op")["ok"])
+        self.assertLessEqual(world.out_until, clock.now())        # 주 DNS의 버림이 바로 풀림
+        self.assertEqual(eng.snapshot()["outage"]["phase"], "return")
+        self.assertIn("이미 풀렸음", eng.outage_stop("op")["error"])
+        rel = next(e for e in eng.audit.events if e["kind"] == "OUTAGE_RELEASED")
+        self.assertEqual((rel["actor"], rel["data"]["why"]), ("op", "사람이 바로 복구시킴"))
+        run_for(eng, clock, 10)
+        done = self.data(eng, "OUTAGE_DONE")
+        self.assertTrue(done["recovered"])
+        self.assertLess(done["cut_sec"], 10)
+        self.assertIn("사람이 바로 복구시킴", done["why"])
+
+    def test_standby_failing_midway_restores_primary_at_once(self):
+        """안전장치: 정지 중에 예비 DNS까지 답하지 않으면 기한을 기다리지 않고 주 DNS를 바로 푼다."""
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+        eng.outage_test("op")
+        run_for(eng, clock, 6)
+        eng.standby.down = True
+        run_for(eng, clock, 2)
+        self.assertLessEqual(world.out_until, clock.now())
+        self.assertEqual(self.data(eng, "OUTAGE_RELEASED")["why"], "예비 DNS가 답하지 않아 바로 복구")
+        run_for(eng, clock, 10)
+        done = self.data(eng, "OUTAGE_DONE")
+        self.assertTrue(done["recovered"])
+        self.assertLess(done["cut_sec"], 12)
+        self.assertEqual(done["sb_bad"], 1)
+
+    def test_command_failure_starts_nothing(self):
+        eng, clock, _ = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+
+        def boom(sec):
+            raise RuntimeError("ssh outage 실패: 주 DNS 정지 시연이 켜져 있지 않음 (허용 파일 없음)")
+        eng.blocker.outage = boom
+        r = eng.outage_test("op")
+        self.assertFalse(r["ok"])
+        self.assertIn("허용 파일 없음", self.data(eng, "OUTAGE_ERROR")["error"])   # 주 DNS 쪽이 거부한 이유가 기록에 남음
+        self.assertFalse(eng.snapshot()["outage"]["running"])
+
+    def test_primary_not_answering_after_release_is_reported_not_hidden(self):
+        """풀린 뒤에도 주 DNS가 답하지 않으면 '복구 확인'이라고 하지 않는다."""
+        eng, clock, world = quiet_engine(self, outage=True)
+        run_for(eng, clock, 30)
+        eng.outage_test("op")
+        run_for(eng, clock, 6)
+        world.probe = lambda names: [{"name": n, "ok": False, "ms": 1000.0} for n in names]   # 주 DNS가 계속 답하지 않음
+        eng.outage_stop("op")
+        run_for(eng, clock, config.OUTAGE_TAIL_SEC + 6)
+        done = self.data(eng, "OUTAGE_DONE")
+        self.assertFalse(done["recovered"])
+        self.assertIn("아직 전부 답하지 않음", done["why"])
+        view = eng.snapshot()["outage"]
+        self.assertFalse(view["running"])
+        self.assertIs(view["recovered"], False)

@@ -14,6 +14,8 @@ KIND_KO = {
     "STANDBY_DOWN": "예비 DNS 응답 없음", "STANDBY_UP": "예비 DNS 응답 회복", "SUMMARY": "사건 사실 표", "MEMO_RESULT": "AI 인계 메모 초안",
     "FAILOVER_TEST": "전환 시험 시작", "FAILOVER_SWITCHED": "시험 사용자가 예비 DNS로 넘어감",
     "FAILOVER_RETURNED": "시험 사용자가 주 DNS로 복귀", "FAILOVER_DONE": "전환 시험 끝", "FAILOVER_ERROR": "전환 시험 오류",
+    "OUTAGE_TEST": "주 DNS 정지 시작", "OUTAGE_DOWN": "주 DNS 응답 없음 확인", "OUTAGE_SWITCHED": "예비 DNS로 질문이 넘어옴",
+    "OUTAGE_RELEASED": "주 DNS 정지 풀림", "OUTAGE_DONE": "주 DNS 정지 시연 끝", "OUTAGE_ERROR": "주 DNS 정지 시연 오류",
 }
 
 ACT_KO = {"BLOCK_SRC": "차단", "LIMIT_SRC": "속도 제한"}   # 대응 이름 (화면·기록·사실 표 공용)
@@ -112,6 +114,29 @@ def describe(e: dict) -> str:
             s += " · 오류: %s" % d["error"]
         return s
     if k == "FAILOVER_ERROR":
+        return d["error"]
+    if k == "OUTAGE_TEST":
+        return ("주 DNS(%s)가 모든 DNS 질문을 %d초 동안 버림 (BIND는 켜 둠, 기한이 지나면 스스로 풀림). "
+                "예비 DNS(%s)를 아는 PC와 파드는 스스로 넘어감" % (d["primary"], d["cut_sec"], d["standby"]))
+    if k == "OUTAGE_DOWN":
+        s = "주 DNS(%s) 정상 조회 %s" % (d["primary"], d["probe_ok"])
+        if d.get("standby_probe_ok"):
+            s += " · 예비 DNS 정상 조회 %s" % d["standby_probe_ok"]
+        return s
+    if k == "OUTAGE_SWITCHED":
+        return "예비 DNS(%s)에 사용자 질문이 초당 %.1f건 들어옴 (정지 %d초 뒤, 사람 승인 없음)" % (
+            d["standby"], d["client_qps"], d["after_sec"])
+    if k == "OUTAGE_RELEASED":
+        return "%s (정지 시작 %d초 뒤) · 주 DNS(%s)가 다시 답하는지 확인 중" % (d["why"], d["after_sec"], d["primary"])
+    if k == "OUTAGE_DONE":
+        s = "%s · 정지 %d초" % (d["why"], d["cut_sec"])
+        s += " · 예비 DNS로 넘어온 질문 " + ("최대 초당 %.1f건" % d["sb_max_qps"] if d.get("sb_max_qps") else "확인 못 함")
+        s += " · 이름 조회 실패 시간: 두 DNS를 쓰는 곳 %.0f초, 주 DNS만 쓰는 곳 %.0f초" % (
+            d["impact_ha_sec"], d["impact_single_sec"])
+        if d.get("dropped") is not None:
+            s += " · 주 DNS가 버린 질문 %d건" % d["dropped"]
+        return s
+    if k == "OUTAGE_ERROR":
         return d["error"]
     if k == "APPROVE_REFUSED":
         return d["reason"]

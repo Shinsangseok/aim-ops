@@ -5,10 +5,15 @@
 #   ③ 적용:                 ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml
 #   (①을 먼저 해야 ②에서 관제 열쇠 줄이 보인다. ①은 운영 서버를 건드리지 않는다)
 #   되돌리기:  ansible/monitor-remove.yml
+# 주 DNS 정지 시연(지도 화면의 "주 DNS 정지" 단추)은 평소에 꺼져 있다. 켤 때만 끝에 -e outage_demo=true 를 붙인다:
+#   켜기:  ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml -e outage_demo=true
+#   끄기:  ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml        (붙이지 않고 다시 실행)
+#   켜면 ① 관제가 단추를 보여 주고 ② 주 DNS의 처리기가 정지 명령을 받는다. 둘 중 하나만으로는 동작하지 않는다.
+#   조건: 팀원 PC와 파드가 모두 예비 DNS 주소를 알고 있을 것 (docs/dns-security/plan-ha.md 8-4, 8-5)
 # 하는 일
 #   1) server-monitor: 관제 프로그램 복사, 전용 열쇠 2개 생성, 장소 파일(운영 주소), 바로가기 dnsguard
 #   2) server-dns(주 DNS): 속도 제한 처리기와 목록 설치, 관제 열쇠를 "정해진 명령만" 실행하게 등록,
-#      전환 시험용 주소 파일(관제 서버 주소 한 줄) 기록
+#      전환 시험용 주소 파일(관제 서버 주소 한 줄) 기록, 재부팅 뒤 목록 틀을 다시 불러오는 서비스 등록
 # 하지 않는 일: BIND 설정 변경(통계·질문 기록은 dns.yml), 예비 DNS 변경, 보안 그룹(콘솔), lab-ci(손으로)
 # 열쇠 값은 이 저장소에 없다. server-monitor에서 만들고 공개 열쇠만 Ansible이 옮긴다.
 
@@ -22,6 +27,7 @@
     dnsguard_standby: "{{ hostvars['server-dns'].dns_servers[1] }}"
     dnsguard_source: "10.10.10.20"                 # 공격 질문을 보내는 서버 attack-sim (옛 lab-ci). 실제 server-ci는 쓰지 않음
     dnsguard_monitor: "{{ ansible_host }}"
+    dnsguard_outage_demo: "{{ outage_demo | default(false) | bool }}"   # 주 DNS 정지 시연. 평소 false
   tasks:
     - name: 필요한 프로그램 (Python, SSH 클라이언트)
       ansible.builtin.dnf:
@@ -141,7 +147,7 @@
           Environment=DNSGUARD_SITE={{ dnsguard_etc }}/site.json
           Environment=PYTHONUNBUFFERED=1
           Environment=DNSGUARD_WEB_PORT=80
-          ExecStart=/usr/bin/python3 -m control.main --no-ai --standby {{ dnsguard_standby }}
+          ExecStart=/usr/bin/python3 -m control.main --no-ai --standby {{ dnsguard_standby }}{{ ' --outage-demo' if dnsguard_outage_demo else '' }}
           Restart=on-failure
           RestartSec=3
 
@@ -168,6 +174,7 @@
   vars:
     dnsguard_monitor: "{{ hostvars[groups['monitor'][0]].ansible_host }}"
     dnsguard_pub_dns: "{{ hostvars[groups['monitor'][0]].dnsguard_pub_dns | default('') }}"
+    dnsguard_outage_demo: "{{ outage_demo | default(false) | bool }}"   # 주 DNS 정지 시연. 평소 false
   tasks:
     - name: nftables (목록에 올린 주소만 제한하는 도구)
       ansible.builtin.dnf:
@@ -215,6 +222,52 @@
         nft -f /etc/dnsguard/dnsguard.nft && echo CHANGED
       register: dnsguard_nft
       changed_when: "'CHANGED' in dnsguard_nft.stdout"
+
+    # 재부팅하면 nft 표가 사라져 속도 제한·전환 시험 명령이 실패한다. 부팅 때 비어 있는 목록 틀을 다시 불러오게 한다.
+    # 지금은 실행하지 않는다 (표는 바로 위 작업이 이미 불러옴). 이름 조회(BIND)와는 상관없다.
+    - name: 부팅 때 목록 틀을 다시 불러오는 서비스 파일
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/dnsguard-nft.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=dns-guard 방화벽 목록 틀 불러오기 (목록은 비어 있고, 비어 있으면 아무것도 막지 않음)
+          ConditionPathExists=/etc/dnsguard/dnsguard.nft
+          After=nftables.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/bin/sh -c '/usr/sbin/nft list table inet dnsguard >/dev/null 2>&1 || /usr/sbin/nft -f /etc/dnsguard/dnsguard.nft'
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: 부팅 때 자동 실행 등록
+      ansible.builtin.systemd:
+        name: dnsguard-nft
+        daemon_reload: true
+        enabled: true
+      ignore_errors: "{{ ansible_check_mode }}"   # 미리 보기(--check)에서는 서비스 파일이 아직 없어 못 찾는다고 나올 수 있음 → 넘어감
+
+    # 주 DNS 정지 시연: 이 파일이 있을 때만 처리기가 outage 명령(모든 DNS 질문을 최대 60초 버림)을 받는다.
+    # -e outage_demo=true 를 붙이지 않고 실행하면 파일을 지운다 → 평소 상태로 돌아감.
+    - name: 주 DNS 정지 시연 허용 파일 (켤 때만)
+      ansible.builtin.copy:
+        dest: /etc/dnsguard/outage-allowed
+        content: "ansible/monitor.yml -e outage_demo=true 로 켬\n"
+        owner: root
+        group: root
+        mode: "0644"
+      when: dnsguard_outage_demo
+
+    - name: 주 DNS 정지 시연 허용 파일 지우기 (평소)
+      ansible.builtin.file:
+        path: /etc/dnsguard/outage-allowed
+        state: absent
+      when: not dnsguard_outage_demo
 
     - name: 관제 열쇠 등록 (정해진 명령만, 관제 서버 주소에서만)
       ansible.builtin.lineinfile:

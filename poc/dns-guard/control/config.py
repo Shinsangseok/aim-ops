@@ -57,6 +57,14 @@ FAILOVER_TAIL_SEC = 10        # 풀린 뒤 주 DNS로 돌아오는지 지켜보�
 FAILOVER_TIMEOUT_SEC = 1.0    # 시험 사용자가 답을 기다리는 시간
 FAILOVER_EVERY_SEC = 1.0      # 시험 사용자가 이름을 묻는 간격
 
+# ---- 주 DNS 정지 시연 (12-22, 지도 화면의 "주 DNS 정지" 단추) ----
+# 전환 시험과 달리 운영에 실제 영향이 있다: 주 DNS가 모든 DNS 질문을 OUTAGE_SEC초 동안 버린다 (BIND는 켜 둠).
+# 예비 DNS 주소를 아는 PC와 파드는 예비 DNS로 넘어가고, 주 DNS만 아는 곳은 그동안 이름 조회가 실패한다.
+# 그래서 평소에는 꺼 둔다. main.py --outage-demo 로 켜고, 주 DNS 쪽에도 허용 파일이 있어야 한다 (둘 다 Ansible이 함께 켬).
+OUTAGE_DEMO = False           # 꺼져 있으면 화면에 단추가 없고 명령도 보내지 않음
+OUTAGE_SEC = 30               # 주 DNS가 모든 질문을 버리는 시간. 지나면 주 DNS에서 스스로 풀림 (처리기 한도 60초)
+OUTAGE_TAIL_SEC = 20          # 풀린 뒤 주 DNS가 다시 답하는지 지켜보는 시간 (2번 연속 전부 답하면 먼저 끝냄)
+
 # ---- 시간 (요약본 0-3) ----
 POLL_SEC = 2                 # 숫자 읽기 주기
 WINDOW_SEC = 10              # 평균 내는 구간

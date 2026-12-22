@@ -66,6 +66,8 @@ class Engine:
         # 전환 시험 (12-22): 진행 중이거나 마지막으로 끝난 시험 한 건. 탐지·대응 판단에는 쓰지 않는다
         self.tester = tester
         self.ft = None
+        # 주 DNS 정지 시연 (12-22): 진행 중이거나 마지막으로 끝난 한 건. cfg.OUTAGE_DEMO가 켜져 있을 때만 쓴다
+        self.og = None
         self.last_tick = None
         # 사건이 끝난 뒤 사실 표 + AI 인계 메모 초안. 다음 사건이 바로 시작돼도 지우지 않고 끝까지 받는다
         self.memo = None
@@ -123,8 +125,10 @@ class Engine:
             sb = self._read_standby(now, probes)
             self._count_impact(now, probes, sb)
             self._on_failover(now)
+            self._on_outage(now, probes, sb)
             stats = self.det.update(now, counters)
-            j = self.det.judge(stats, learn=(self.state == "NORMAL"))
+            # 정지 시연 중과 직후에는 주 DNS에 닿는 질문이 0에 가깝다 → 그 값을 평소 값으로 배우지 않는다
+            j = self.det.judge(stats, learn=(self.state == "NORMAL" and not self._outage_recent(now)))
             self._poll_ai(now)
             self._poll_memo(now)
 
@@ -340,6 +344,8 @@ class Engine:
                 return {"ok": False, "error": "장애 주입기 없음"}
             if self.state != "NORMAL" or self.det.learning(self.clock.now()):
                 return {"ok": False, "error": "평소 상태에서만 (베이스라인 측정 중이면 잠시 뒤)"}
+            if self.og and self.og["running"]:
+                return {"ok": False, "error": "주 DNS 정지 시연이 진행 중"}
             res = self.injector.start()
             self.impact = {"single_sec": 0.0, "ha_sec": 0.0}   # 새 시연: 실패 시간을 0부터
             self.impact_fresh = True
@@ -366,6 +372,8 @@ class Engine:
                 return {"ok": False, "error": "전환 시험을 쓸 수 없음 (예비 DNS 없이 켬)"}
             if self.ft and self.ft["running"]:
                 return {"ok": False, "error": "전환 시험이 이미 진행 중"}
+            if self.og and self.og["running"]:
+                return {"ok": False, "error": "주 DNS 정지 시연이 진행 중"}
             if self.state != "NORMAL" or self.det.learning(now):
                 return {"ok": False, "error": "평소 상태에서만 (사건 처리 중이거나 평소 값 측정 중이면 잠시 뒤)"}
             if not (self.sb and self.sb["ok"]):
@@ -446,6 +454,132 @@ class Engine:
                     total=st["total"], via_primary=st["via_primary"], via_standby=st["via_standby"],
                     failed=st["failed"], returned=st["returned"], switch_ms=st["switch_ms"], last=st["last"],
                     error=st.get("error"), dropped=ft["dropped"], why=ft["why"])
+        return view
+
+    # ---- 주 DNS 정지 시연 (팀 전체가 예비 DNS로 넘어가는지 실제로 확인) ----
+    def outage_test(self, operator: str) -> dict:
+        """"주 DNS 정지" 단추: 주 DNS가 모든 DNS 질문을 잠깐 버리게 한다 (BIND는 켜 둠).
+        전환 시험과 달리 운영에 영향이 있다. 사람의 승인 단추는 없다: 넘어가는 것은 묻는 쪽(PC, 파드)이 스스로 한다.
+        조건: 설정으로 켜져 있음, 평소 상태, 주 DNS와 예비 DNS가 모든 이름에 답하는 중."""
+        with self.lock:
+            now = self.clock.now()
+            if not getattr(self.cfg, "OUTAGE_DEMO", False) or not self.standby or not hasattr(self.blocker, "outage"):
+                return {"ok": False, "error": "주 DNS 정지 시연이 켜져 있지 않음"}
+            if self.og and self.og["running"]:
+                return {"ok": False, "error": "주 DNS 정지 시연이 이미 진행 중"}
+            if self.ft and self.ft["running"]:
+                return {"ok": False, "error": "전환 시험이 진행 중"}
+            if self.state != "NORMAL" or self.det.learning(now):
+                return {"ok": False, "error": "평소 상태에서만 (사건 처리 중이거나 평소 값 측정 중이면 잠시 뒤)"}
+            if not (self.sb and self.sb["ok"]):
+                return {"ok": False, "error": "예비 DNS가 모든 이름에 답하지 않아 정지하지 않음"}
+            if not self.probe_each or any(not p["ok"] for p in self.probe_each):
+                return {"ok": False, "error": "주 DNS가 지금 정상이 아니라 정지하지 않음"}
+            sec, tail = int(self.cfg.OUTAGE_SEC), int(self.cfg.OUTAGE_TAIL_SEC)
+            try:
+                res = self.blocker.outage(sec)
+            except Exception as exc:
+                self.ev("OUTAGE_ERROR", {"error": "주 DNS에 정지 명령 실패: " + str(exc)[:160]}, actor=operator)
+                return {"ok": False, "error": "주 DNS에 정지 명령 실패 (주 DNS 쪽에서 켜져 있는지 확인)"}
+            self.impact = {"single_sec": 0.0, "ha_sec": 0.0}   # 새 시연: 실패 시간을 0부터
+            self.impact_fresh = True
+            self.og = {"running": True, "started": now, "cut_until": now + sec, "end": now + sec + tail, "cut_sec": sec,
+                       "hits0": res.get("packets"), "released": None, "down": False, "down_after": None,
+                       "switched": False, "switch_after": None, "sb_max_qps": None, "sb_bad": 0, "back": 0,
+                       "recovered": None, "ended": None, "dropped": None, "why": None, "impact": None}
+            self.ev("OUTAGE_TEST", {"primary": config.LAB_DNS, "standby": self.cfg.STANDBY_DNS, "cut_sec": sec}, actor=operator)
+            return {"ok": True}
+
+    def outage_stop(self, operator: str) -> dict:
+        """정지 중에 누르는 "주 DNS 바로 복구" 단추: 버림을 바로 풀고, 주 DNS가 다시 답하는지 확인하는 단계로 넘어간다."""
+        with self.lock:
+            og = self.og
+            if not (og and og["running"]):
+                return {"ok": False, "error": "진행 중인 주 DNS 정지 시연 없음"}
+            if og["released"] is not None:
+                return {"ok": False, "error": "이미 풀렸음 · 주 DNS 복구 확인 중"}
+            self._release_outage(self.clock.now(), "사람이 바로 복구시킴", actor=operator)
+            return {"ok": True}
+
+    def _release_outage(self, now, why, actor="system"):
+        """주 DNS의 버림을 푼다 (기한이 지나 이미 풀렸어도 한 번 더 보냄). 실패해도 기한이 지나면 주 DNS에서 스스로 풀린다."""
+        og = self.og
+        try:
+            res = self.blocker.unoutage()
+            if res.get("packets") is not None and og["hits0"] is not None:
+                og["dropped"] = max(0, int(res["packets"]) - int(og["hits0"]))
+        except Exception as exc:
+            self.ev("OUTAGE_ERROR", {"error": "주 DNS의 정지 해제 확인 실패 (기한이 지나면 스스로 풀림): " + str(exc)[:120]})
+        og["released"] = now
+        og["cut_until"] = min(og["cut_until"], now)
+        og["end"] = now + int(self.cfg.OUTAGE_TAIL_SEC)
+        og["why"] = why or og["why"]
+        self.ev("OUTAGE_RELEASED", {"primary": config.LAB_DNS, "after_sec": round(now - og["started"]),
+                                    "why": why or "정지 시간 끝"}, actor=actor)
+
+    def _on_outage(self, now, probes, sb):
+        """2초마다: 주 DNS가 답하지 않는 것, 예비 DNS로 질문이 넘어오는 것, 풀린 뒤 주 DNS가 다시 답하는 것을 기록한다."""
+        og = self.og
+        if not og or not og["running"]:
+            return
+        p_ok, tot = sum(1 for p in probes if p["ok"]), len(probes)
+        if og["released"] is None and now < og["cut_until"]:
+            if not og["down"] and p_ok == 0:
+                og["down"], og["down_after"] = True, round(now - og["started"], 1)
+                self.ev("OUTAGE_DOWN", {"primary": config.LAB_DNS, "probe_ok": "%d/%d" % (p_ok, tot),
+                                        "standby_probe_ok": sb["probe_ok"] if sb else None})
+            if sb and sb["client_qps"] is not None:
+                og["sb_max_qps"] = max(og["sb_max_qps"] or 0.0, sb["client_qps"])
+            if sb and sb["serving"] and not og["switched"]:
+                og["switched"], og["switch_after"] = True, round(now - og["started"], 1)
+                self.ev("OUTAGE_SWITCHED", {"standby": self.cfg.STANDBY_DNS, "client_qps": sb["client_qps"],
+                                            "after_sec": round(now - og["started"])})
+            if sb and not sb["ok"]:        # 안전장치: 예비 DNS까지 답하지 않으면 기다리지 않고 바로 푼다
+                og["sb_bad"] += 1
+                self._release_outage(now, "예비 DNS가 답하지 않아 바로 복구")
+            return
+        if og["released"] is None:         # 정지 시간이 끝남: 주 DNS에서 스스로 풀렸고, 여기서 한 번 더 확실히 푼다
+            self._release_outage(now, None)
+        og["back"] = og["back"] + 1 if p_ok == tot else 0
+        if og["back"] >= 2:
+            self._finish_outage(now, True)
+        elif now >= og["end"]:
+            self._finish_outage(now, False)
+
+    def _finish_outage(self, now, recovered):
+        """결과 한 줄을 남기고 끝낸다. recovered=False면 주 DNS가 아직 전부 답하지 않는 것: 화면에 빨갛게 남긴다."""
+        og = self.og
+        why = (og["why"] or "정지 시간 끝") + (" · 주 DNS 복구 확인" if recovered else " · 주 DNS가 아직 전부 답하지 않음")
+        og.update(running=False, ended=now, recovered=recovered, why=why,
+                  impact={k: round(v, 1) for k, v in self.impact.items()})
+        self.ev("OUTAGE_DONE", {"cut_sec": round(og["released"] - og["started"]), "down": og["down"],
+                                "switched": og["switched"], "switch_after": og["switch_after"],
+                                "sb_max_qps": og["sb_max_qps"], "sb_bad": og["sb_bad"], "dropped": og["dropped"],
+                                "impact_single_sec": og["impact"]["single_sec"], "impact_ha_sec": og["impact"]["ha_sec"],
+                                "recovered": recovered, "why": why, "sec": round(now - og["started"])})
+
+    def _outage_recent(self, now) -> bool:
+        """정지 시연 중이거나 끝난 지 얼마 안 됐는지 (평균 구간 2번만큼)."""
+        og = self.og
+        return bool(og and (og["running"] or now - (og["ended"] or 0) < 2 * self.cfg.WINDOW_SEC))
+
+    def _outage_view(self, now):
+        """화면용 정지 시연 상태. 설정으로 켜지 않았으면 None (단추를 숨김)."""
+        if not getattr(self.cfg, "OUTAGE_DEMO", False) or not self.standby or not hasattr(self.blocker, "outage"):
+            return None
+        og = self.og
+        view = {"running": False, "cut_sec": int(self.cfg.OUTAGE_SEC)}
+        if not og:
+            return view
+        cutting = og["running"] and og["released"] is None
+        view.update(running=og["running"], started=og["started"], ended=og["ended"],
+                    phase="cut" if cutting else "return" if og["running"] else None,
+                    left_sec=max(0, round(og["cut_until"] - now)) if cutting else 0,
+                    down=og["down"], down_after=og["down_after"], switched=og["switched"], switch_after=og["switch_after"],
+                    sb_max_qps=og["sb_max_qps"], sb_bad=og["sb_bad"], back=og["back"], recovered=og["recovered"],
+                    dropped=og["dropped"], why=og["why"],
+                    cut_took=round(og["released"] - og["started"]) if og["released"] is not None else None,
+                    impact=og["impact"] or {k: round(v, 1) for k, v in self.impact.items()})
         return view
 
     # ---- 차단 ----
@@ -673,6 +807,7 @@ class Engine:
                 "site": {"primary": {"ip": config.LAB_DNS, "name": config.host_name(config.LAB_DNS)},
                          "source": {"ip": config.CI_ROLE, "name": config.host_name(config.CI_ROLE)}},
                 "failover": self._failover_view(now),      # 전환 시험 (12-22). 시험 사용자가 없으면 None
+                "outage": self._outage_view(now),          # 주 DNS 정지 시연 (12-22). 설정으로 켜지 않았으면 None
             }
 
     def run(self, stop: threading.Event, until: float | None = None) -> None:

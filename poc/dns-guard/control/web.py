@@ -5,6 +5,7 @@
 - GET  /panel       글자 화면 (표 위주)
 - GET  /api/state   지금 상태(JSON)
 - POST /api/<버튼>  approve / reject / unblock / close / inject / stop_inject / failover_test / failover_stop
+                    / outage_test / outage_stop (주 DNS 정지 시연. 관제를 --outage-demo 로 켰을 때만 동작)
   버튼은 시작할 때 터미널에 찍힌 승인 코드와 운영자 이름이 있어야 동작한다.
 """
 from __future__ import annotations
@@ -18,7 +19,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import config
 
-BUTTONS = {"approve", "reject", "unblock", "close", "inject", "stop_inject", "failover_test", "failover_stop"}
+BUTTONS = {"approve", "reject", "unblock", "close", "inject", "stop_inject", "failover_test", "failover_stop",
+           "outage_test", "outage_stop"}
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # poc/dns-guard
 
 

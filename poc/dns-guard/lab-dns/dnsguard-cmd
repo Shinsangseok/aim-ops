@@ -15,10 +15,17 @@
                       고정 출발 포트(20053)가 둘 다 맞는 UDP 질문만 대상이다. 다른 주소·다른 포트는 이 명령으로 막을 수 없다.
                       N초가 지나면 스스로 풀린다 (관제가 멈춰도 풀림)
   uncut               위 시험을 바로 끝냄
+  outage <초>         주 DNS 정지 시연(12-22 추가): 이 서버로 오는 모든 DNS 질문(UDP·TCP 53)을 N초(1~60) 동안 버림.
+                      BIND는 끄지 않는다. 묻는 쪽에서 보면 답이 오지 않는 것(서버가 멈춘 것)과 같다.
+                      /etc/dnsguard/outage-allowed 파일이 있을 때만 받는다 (Ansible monitor.yml -e outage_demo=true 가 만듦).
+                      N초가 지나면 커널이 스스로 푼다 (관제가 멈춰도, 이 처리기가 다시 불리지 않아도 풀림)
+  unoutage            위 정지를 바로 끝냄 (허용 파일이 없어도 받음)
 12-20 실험 VM에서 nft 출력 형식과 BIND 쿼리 기록 형식 확인 (실행 5번).
 12-21 limit: nftables 1.0.9(Ubuntu 시험 컨테이너)에서 초당 약 470건을 보내 약 50건만 통과, 초당 20건은 전부 통과 확인.
       Rocky 실험 VM에서는 아직 [미검증].
 12-22 cut: nftables 1.0.9(시험 컨테이너)에서 시험 포트로 보낸 질문만 버려지고 다른 포트의 질문은 답을 받는 것 확인.
+12-22 outage: nftables 1.0.9(시험 컨테이너, 네트워크 공간 두 개)에서 다른 컴퓨터의 질문은 UDP·TCP 모두 버려지고,
+      자기 자신에게 묻는 질문은 답을 받고, 기한이 지나면 스스로 풀리는 것 확인. Rocky 운영 서버에서는 아직 [미검증].
 """
 import ipaddress
 import json
@@ -40,6 +47,9 @@ AUDIT = "/var/log/dnsguard-cmd.log"
 TEST_CLIENT_FILE = "/etc/dnsguard/test-client"   # 관제 서버 주소 한 줄. Ansible(monitor.yml)이 씀. 없으면 cut 거부
 TEST_SPORT = 20053         # 시험 사용자가 질문을 보낼 때 쓰는 출발 포트 (관제의 config.FAILOVER_SPORT와 같은 값)
 MAX_CUT_SEC = 60
+# ---- 주 DNS 정지 시연 (outage / unoutage) ----
+OUTAGE_ALLOW_FILE = "/etc/dnsguard/outage-allowed"   # 이 파일이 있어야 outage를 받는다. 없으면 거부 (평소에는 없음)
+MAX_OUTAGE_SEC = 60
 
 CLIENT = re.compile(r"client (?:@0x[0-9a-f]+ )?(\d{1,3}(?:\.\d{1,3}){3})#\d+ \(([^)]{0,255})\)")
 TIME_LOCAL = re.compile(r"^(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2})")          # 20-Dec-2026 10:11:12.345
@@ -137,26 +147,46 @@ def test_client_ip():
     return str(ip)
 
 
-def is_testcut_rule(rule):
-    """전환 시험 규칙인지 (목록 testcut을 보는 규칙)."""
-    return any(isinstance(ex.get("match"), dict) and ex["match"].get("right") == "@testcut"
+def uses_set(rule, name):
+    """규칙이 그 이름의 목록(@name)을 보는지."""
+    return any(isinstance(ex.get("match"), dict) and ex["match"].get("right") == "@" + name
                for ex in rule.get("expr", []) or [])
 
 
-def testcut_rules():
+def is_testcut_rule(rule):
+    """전환 시험 규칙인지 (목록 testcut을 보는 규칙)."""
+    return uses_set(rule, "testcut")
+
+
+def is_demo_rule(rule):
+    """시연용 규칙(전환 시험, 주 DNS 정지)인지. 여기서 버린 질문은 공격 대응 숫자에 넣지 않는다."""
+    return uses_set(rule, "testcut") or uses_set(rule, "outage")
+
+
+def set_rules(name):
+    """input 사슬에서 그 목록을 보는 규칙들."""
     r = nft("-j", "list", "chain", "inet", "dnsguard", "input")
     return [item["rule"] for item in json.loads(r.stdout or "{}").get("nftables", [])
-            if "rule" in item and is_testcut_rule(item["rule"])]
+            if "rule" in item and uses_set(item["rule"], name)]
 
 
-def testcut_hits():
-    """전환 시험 규칙으로 버려진 질문 누적 수. 규칙이 없으면 0."""
+def set_hits(name):
+    """그 목록을 보는 규칙으로 버려진 질문 누적 수. 규칙이 없으면 0."""
     n = 0
-    for rule in testcut_rules():
+    for rule in set_rules(name):
         for ex in rule.get("expr", []) or []:
             if "counter" in ex:
                 n += int(ex["counter"].get("packets", 0))
     return n
+
+
+def testcut_rules():
+    return set_rules("testcut")
+
+
+def testcut_hits():
+    """전환 시험 규칙으로 버려진 질문 누적 수. 규칙이 없으면 0."""
+    return set_hits("testcut")
 
 
 def ensure_testcut():
@@ -192,6 +222,51 @@ def cmd_uncut():
     print(json.dumps({"ok": True, "packets": testcut_hits()}))
 
 
+def rule_proto(rule):
+    """규칙이 보는 프로토콜 (udp / tcp). 못 찾으면 None."""
+    for ex in rule.get("expr", []) or []:
+        m = ex.get("match")
+        if isinstance(m, dict) and isinstance(m.get("left"), dict) and "payload" in m["left"]:
+            return m["left"]["payload"].get("protocol")
+    return None
+
+
+def ensure_outage():
+    """정지 시연용 목록과 규칙(UDP, TCP)이 없으면 추가한다. 이미 떠 있는 표에 더하기만 하고 다른 목록은 건드리지 않는다."""
+    if nft("list", "set", "inet", "dnsguard", "outage").returncode != 0:
+        r = nft("add", "set", "inet", "dnsguard", "outage", "{ type inet_service; flags timeout; }")
+        if r.returncode != 0:
+            fail("nft 실패: " + r.stderr.strip()[:200])
+    have = {rule_proto(rule) for rule in set_rules("outage")}
+    for proto in ("udp", "tcp"):
+        if proto in have:
+            continue
+        r = nft("add", "rule", "inet", "dnsguard", "input", "iifname", "!=", "lo",
+                proto, "dport", "@outage", "counter", "drop")
+        if r.returncode != 0:
+            fail("nft 실패: " + r.stderr.strip()[:200])
+
+
+def cmd_outage(sec):
+    if not os.path.exists(OUTAGE_ALLOW_FILE):
+        fail("주 DNS 정지 시연이 켜져 있지 않음 (허용 파일 없음)")
+    if not sec.isdigit() or not 1 <= int(sec) <= MAX_OUTAGE_SEC:
+        fail("정지 시간은 1~%d초" % MAX_OUTAGE_SEC)
+    ensure_outage()
+    nft("delete", "element", "inet", "dnsguard", "outage", "{ 53 }")            # 다시 누르면 새 기한으로
+    r = nft("add", "element", "inet", "dnsguard", "outage", "{ 53 timeout %ss }" % sec)
+    if r.returncode != 0:
+        fail("nft 실패: " + r.stderr.strip()[:200])
+    log("OUTAGE %ss" % sec)
+    print(json.dumps({"ok": True, "sec": int(sec), "packets": set_hits("outage")}))
+
+
+def cmd_unoutage():
+    rc = nft("delete", "element", "inet", "dnsguard", "outage", "{ 53 }").returncode   # 이미 풀렸거나 목록이 없으면 실패해도 괜찮음
+    log("UNOUTAGE rc=%s" % rc)
+    print(json.dumps({"ok": True, "packets": set_hits("outage")}))
+
+
 def cmd_unblock(ip):
     ip = lab_ip(ip)
     rcs = [nft("delete", "element", "inet", "dnsguard", name, "{ %s }" % ip).returncode
@@ -217,7 +292,7 @@ def cmd_hits():
     r = nft("-j", "list", "table", "inet", "dnsguard")      # 차단 규칙 + 속도 제한 규칙의 카운터 합
     packets = 0
     for item in json.loads(r.stdout or "{}").get("nftables", []):
-        if is_testcut_rule(item.get("rule", {})):            # 전환 시험으로 버린 질문은 공격 대응 숫자에 넣지 않음
+        if is_demo_rule(item.get("rule", {})):               # 전환 시험·정지 시연으로 버린 질문은 공격 대응 숫자에 넣지 않음
             continue
         for ex in item.get("rule", {}).get("expr", []) or []:
             if "counter" in ex:
@@ -271,7 +346,8 @@ def main():
         fail("명령 없음")
     cmd, args = words[0], words[1:]
     table = {"block": (cmd_block, 2), "limit": (cmd_limit, 3), "unblock": (cmd_unblock, 1), "list": (cmd_list, 0),
-             "hits": (cmd_hits, 0), "sources": (cmd_sources, 1), "cut": (cmd_cut, 1), "uncut": (cmd_uncut, 0)}
+             "hits": (cmd_hits, 0), "sources": (cmd_sources, 1), "cut": (cmd_cut, 1), "uncut": (cmd_uncut, 0),
+             "outage": (cmd_outage, 1), "unoutage": (cmd_unoutage, 0)}
     if cmd not in table or len(args) != table[cmd][1]:
         fail("허용되지 않은 명령: %r" % " ".join(words)[:100])
     table[cmd][0](*args)

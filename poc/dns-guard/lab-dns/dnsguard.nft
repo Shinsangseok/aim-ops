@@ -9,6 +9,11 @@
 # testcut    전환 시험(12-22 추가): 관제 서버 안 "시험 사용자"의 질문만 최대 60초 버림.
 #            목록에 든 주소이면서 출발 포트가 20053인 UDP 질문만 대상 (dnsguard-cmd cut / uncut).
 #            표가 이미 떠 있는 서버에는 dnsguard-cmd가 이 목록과 규칙을 처음 쓸 때 더한다 (표를 다시 불러오지 않음)
+# outage     주 DNS 정지 시연(12-22 추가): 이 서버로 오는 모든 DNS 질문을 최대 60초 버림 (dnsguard-cmd outage / unoutage).
+#            목록에 포트 53을 기한과 함께 올리는 방식이라, 기한이 지나면 커널이 스스로 뺀다 (관제나 이 서버의 프로그램이 멈춰도 풀림).
+#            이 서버가 자기 자신에게 묻는 질문(lo)은 버리지 않는다. BIND는 끄지 않는다 (통계 포트도 그대로).
+#            /etc/dnsguard/outage-allowed 파일이 있을 때만 쓸 수 있다. testcut과 같이, 떠 있는 표에는 처음 쓸 때 더한다
+#            손으로 바로 풀기: nft flush set inet dnsguard outage
 
 table inet dnsguard
 delete table inet dnsguard
@@ -29,6 +34,11 @@ table inet dnsguard {
         flags timeout
     }
 
+    set outage {
+        type inet_service
+        flags timeout
+    }
+
     chain ratelimit {
     }
 
@@ -38,5 +48,7 @@ table inet dnsguard {
         ip saddr @blocklist tcp dport 53 counter drop
         ip saddr @limitlist jump ratelimit
         ip saddr @testcut udp sport 20053 udp dport 53 counter drop
+        iifname != "lo" udp dport @outage counter drop
+        iifname != "lo" tcp dport @outage counter drop
     }
 }

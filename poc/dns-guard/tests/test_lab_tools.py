@@ -115,6 +115,58 @@ class LabCmdTest(unittest.TestCase):
         finally:
             CMD.nft = orig
 
+    def test_outage_needs_allow_file_and_takes_only_seconds(self):
+        """주 DNS 정지 명령: 허용 파일이 있어야 받고, 시간(1~60초)만 받는다. 주소나 포트를 넣을 수 없다."""
+        from control import config
+        d = tempfile.mkdtemp()
+        CMD.OUTAGE_ALLOW_FILE = os.path.join(d, "outage-allowed")
+        self.assertIn("켜져 있지 않음", self.deny("outage", "30"))            # 평소: 허용 파일이 없어 거부
+        with open(CMD.OUTAGE_ALLOW_FILE, "w"):
+            pass
+        self.assertIn("정지 시간", self.deny("outage", "0"))
+        self.assertIn("정지 시간", self.deny("outage", "61"))
+        self.assertIn("정지 시간", self.deny("outage", "30;reboot"))
+        self.assertIn("허용되지", self.deny("outage"))
+        self.assertIn("허용되지", self.deny("outage", "10.10.2.16", "30"))
+        self.assertIn("허용되지", self.deny("unoutage", "53"))
+        self.assertLessEqual(config.OUTAGE_SEC, CMD.MAX_OUTAGE_SEC)          # 관제가 보내는 시간이 처리기 한도 안
+        self.assertLessEqual(CMD.MAX_OUTAGE_SEC, 60)
+        with open(os.path.join(HERE, "lab-dns", "dnsguard.nft"), encoding="utf-8") as f:
+            text = f.read()
+        for proto in ("udp", "tcp"):                                          # 자기 자신에게 묻는 질문(lo)은 버리지 않음
+            self.assertIn('iifname != "lo" %s dport @outage counter drop' % proto, text)
+
+    def test_outage_drops_are_not_counted_as_attack_drops(self):
+        """정지 시연으로 버린 질문은 공격 대응 숫자(hits)에 섞이지 않는다. nft 출력은 1.0.9에서 받은 모양."""
+        def outage_rule(proto, n):
+            return {"rule": {"chain": "input", "expr": [
+                {"match": {"op": "!=", "left": {"meta": {"key": "iifname"}}, "right": "lo"}},
+                {"match": {"op": "==", "left": {"payload": {"protocol": proto, "field": "dport"}}, "right": "@outage"}},
+                {"counter": {"packets": n, "bytes": 60 * n}}, {"drop": None}]}}
+        table = {"nftables": [
+            {"rule": {"chain": "ratelimit", "expr": [
+                {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}}, "right": 53}},
+                {"limit": {"rate": 50, "burst": 50, "per": "second", "inv": True}},
+                {"counter": {"packets": 100, "bytes": 6000}}, {"drop": None}]}},
+            outage_rule("udp", 400), outage_rule("tcp", 2),
+        ]}
+
+        class R:
+            returncode, stdout, stderr = 0, json.dumps(table), ""
+        orig = CMD.nft
+        CMD.nft = lambda *a: R
+        try:
+            buf = io.StringIO()
+            os.environ["SSH_ORIGINAL_COMMAND"] = "hits"
+            with redirect_stdout(buf):
+                CMD.main()
+            self.assertEqual(json.loads(buf.getvalue()), {"packets": 100})
+            self.assertEqual(CMD.set_hits("outage"), 402)
+            self.assertEqual({CMD.rule_proto(r) for r in CMD.set_rules("outage")}, {"udp", "tcp"})
+            self.assertEqual(CMD.testcut_hits(), 0)
+        finally:
+            CMD.nft = orig
+
     def test_sources_parse(self):
         now = datetime.now()
         old = datetime.fromtimestamp(time.time() - 120)

@@ -46,6 +46,8 @@ class FakeWorld:
         self.attacks = scenario.get("attacks", [])  # [{"ip", "start", "duration", "qps", "nx"}]
         self.cut_until = 0.0     # 전환 시험: 이 시각까지 주 DNS가 시험 사용자의 질문만 버림
         self.cut_dropped = 0     # 전환 시험으로 버려진 시험 질문 누적
+        self.out_until = 0.0     # 주 DNS 정지 시연: 이 시각까지 주 DNS가 모든 질문을 버림
+        self.out_dropped = 0.0   # 정지 시연으로 버려진 질문 누적
         self.blocked = {}        # ip -> 만료 시각
         self.limited = {}        # ip -> (만료 시각, 초당 허용 쿼리 수)  속도 제한
         self.dropped = 0.0       # 차단으로 떨어진 쿼리 누적 (nft 카운터 역할)
@@ -85,6 +87,9 @@ class FakeWorld:
             counts = {}
             for ip, (qps, nxr) in self._rates(t).items():
                 n = qps * dt * self.rng.uniform(0.95, 1.05)
+                if t < self.out_until:          # 정지 시연 중: 어떤 질문도 BIND에 닿지 않음
+                    self.out_dropped += n
+                    continue
                 if self.is_blocked(ip, t):
                     self.dropped += n
                     continue
@@ -104,6 +109,8 @@ class FakeWorld:
     def load(self) -> float:
         """지금 실험 DNS에 도착하는 초당 쿼리 수 (차단된 것은 빠짐)."""
         t = self.clock.now()
+        if t < self.out_until:
+            return 0.0
         total = 0.0
         for ip, (q, _) in self._rates(t).items():
             if self.is_blocked(ip, t):
@@ -142,6 +149,8 @@ class FakeWorld:
 
     def probe(self, names) -> list:
         """처리 능력(capacity)을 넘친 만큼 조회가 실패하고 느려진다 (실제 BIND가 밀릴 때를 흉내)."""
+        if self.clock.now() < self.out_until:      # 정지 시연 중: 관제의 확인 조회도 답을 못 받음
+            return [{"name": name, "ok": False, "ms": 1000.0} for name in names]
         load = self.load()
         over = max(0.0, load - self.capacity)
         ok_p = 1.0 if over == 0 else self.capacity / load
@@ -170,6 +179,8 @@ class FakeStandby:
         now = self.world.clock.now()
         load = self.world.load()
         miss = 0.0 if load <= self.world.capacity else 1.0 - self.world.capacity / load   # 주 DNS가 답하지 못한 비율
+        if now <= self.world.out_until or self.last_t < self.world.out_until:
+            miss = 1.0                                    # 정지 시연 중: 예비 주소를 아는 사용자의 질문이 전부 넘어옴
         user_qps = self.world._rates(now).get(self.USER_IP, [0.0, 0.0])[0]
         self.failover += user_qps * miss * max(0.0, now - self.last_t)
         self.last_t = now
@@ -230,6 +241,17 @@ class FakeBlocker:
     def uncut(self) -> dict:
         self.world.cut_until = 0.0
         return {"ok": True, "packets": self.world.cut_dropped}
+
+    def outage(self, sec: int) -> dict:
+        """주 DNS 정지 시연: 주 DNS가 모든 질문을 sec초 동안 버린다 (가짜)."""
+        self.world._advance()
+        self.world.out_until = self.world.clock.now() + sec
+        return {"ok": True, "packets": int(self.world.out_dropped)}
+
+    def unoutage(self) -> dict:
+        self.world._advance()
+        self.world.out_until = min(self.world.out_until, self.world.clock.now())
+        return {"ok": True, "packets": int(self.world.out_dropped)}
 
 
 class FakeTester:
@@ -321,7 +343,8 @@ def _ssh(key: str, host: str, command: str, timeout: float = 5.0) -> str:
     ]
     out = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     if out.returncode != 0:
-        raise RuntimeError("ssh %s 실패: %s" % (command.split()[0], out.stderr.strip()[:200]))
+        # 처리기가 거부하면 이유를 표준 출력(JSON)에 적는다. 표준 오류가 비어 있으면 그것을 보여 준다
+        raise RuntimeError("ssh %s 실패: %s" % (command.split()[0], (out.stderr.strip() or out.stdout.strip())[:200]))
     return out.stdout
 
 
@@ -426,6 +449,15 @@ class SshBlocker:
     def uncut(self) -> dict:
         """전환 시험을 바로 끝낸다. 이미 풀렸어도 성공으로 답한다."""
         return json.loads(_ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "uncut"))
+
+    def outage(self, sec: int) -> dict:
+        """주 DNS 정지 시연: 주 DNS가 모든 DNS 질문을 sec초 동안 버리게 한다 (최대 60초, 기한이 지나면 스스로 풀림).
+        주 DNS 쪽에 허용 파일이 없으면 처리기가 거부한다."""
+        return json.loads(_ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "outage %d" % int(sec)))
+
+    def unoutage(self) -> dict:
+        """정지를 바로 끝낸다. 이미 풀렸어도 성공으로 답한다."""
+        return json.loads(_ssh(config.SSH_KEY_LAB_DNS, config.LAB_DNS, "unoutage"))
 
 
 class FailoverClient:

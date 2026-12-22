@@ -98,7 +98,7 @@ SCENARIOS = {
 }
 
 def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0, quiet: bool = False,
-                 no_ai: bool = False, block: bool = False, standby: bool = False) -> Engine:
+                 no_ai: bool = False, block: bool = False, standby: bool = False, outage_demo: bool = False) -> Engine:
     sc = SCENARIOS[name]
     over = {}
     if block:
@@ -106,6 +106,8 @@ def run_scenario(name: str, out_dir: str, web: bool = False, speed: float = 0.0,
     if standby:   # 가짜 예비 DNS를 붙임 (12-21 이중화 계획)
         over["STANDBY_DNS"] = FAKE_STANDBY
         over["PROTECTED_IPS"] = {**config.PROTECTED_IPS, FAKE_STANDBY: "예비 DNS"}
+    if outage_demo and standby:   # 화면에 '주 DNS 정지' 단추를 켬 (가짜 숫자)
+        over["OUTAGE_DEMO"] = True
     cfg = config.Override(**over) if over else config
     os.makedirs(out_dir, exist_ok=True)
     clock = SimClock(start=0.0, speed=speed)
@@ -184,10 +186,11 @@ def main():
     ap.add_argument("--no-ai", action="store_true", help="AI 없이 (12-21부터 기본 운영 방식)")
     ap.add_argument("--block", action="store_true", help="속도 제한(기본) 대신 완전 차단으로")
     ap.add_argument("--standby", action="store_true", help="가짜 예비 DNS를 붙임 (주 DNS가 못 받은 사용자 쿼리가 넘어옴)")
+    ap.add_argument("--outage-demo", action="store_true", help="--web --standby 와 함께: 화면에 '주 DNS 정지' 단추를 켬")
     a = ap.parse_args()
     if a.web:
         run_scenario("main" if a.scenario == "all" else a.scenario, a.out, web=True, speed=a.speed, no_ai=a.no_ai,
-                     block=a.block, standby=a.standby)
+                     block=a.block, standby=a.standby, outage_demo=a.outage_demo)
         return
     for name in (SCENARIOS if a.scenario == "all" else [a.scenario]):
         run_scenario(name, a.out, no_ai=a.no_ai, block=a.block, standby=a.standby)

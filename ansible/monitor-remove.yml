@@ -21,11 +21,18 @@
       register: dnsguard_nft
       changed_when: "'CHANGED' in dnsguard_nft.stdout"
 
+    - name: 부팅 때 목록 틀을 불러오던 서비스 끄기 (없으면 넘어감)
+      ansible.builtin.systemd:
+        name: dnsguard-nft
+        enabled: false
+      failed_when: false
+
     - name: 파일 삭제
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
       loop:
+        - /etc/systemd/system/dnsguard-nft.service
         - /usr/local/sbin/dnsguard-cmd
         - /etc/dnsguard
         - /var/named/data/query.log
