@@ -44,6 +44,7 @@ ansible-playbook -i ansible/inventory-all.ini ansible/site.yml  --check --diff  
 ansible-playbook -i ansible/inventory-all.ini ansible/dns.yml   --check --diff      # server-dns + server-dns-b (주, 예비 DNS 둘 다)
 ansible-playbook -i ansible/inventory-all.ini ansible/lb.yml    --check --diff      # server-lb (관리자 페이지 차단, docs/admin-access.md)
 ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml --check --diff     # server-monitor(관제) + 주 DNS의 속도 제한 처리기 (12-21, 순서는 파일 맨 위)
+ansible-playbook -i ansible/inventory-all.ini ansible/dns-client.yml --limit server-monitor --check --diff   # 서버의 이름 조회를 우리 DNS로 (12-22, 한 대씩. docs/dns-client.md)
 ```
 - **DNS는 두 대다(12-21, 예비 server-dns-b).** 이름 목록(`group_vars/dns.yml`)을 바꾸면 위 `dns.yml` 줄처럼 `--limit` 없이 실행해 두 서버에 같이 넣는다. 실행이 끝날 때 두 서버의 목록 번호를 자동으로 비교하고, 다르면 빨간 글씨로 멈춘다. 예전 방식(`inventory-dns.ini`, 주 DNS 혼자)으로 실행해도 이 비교에 걸린다
 - 기존 서버별 인벤토리와 각 서버의 `~/aim-vpn-ansible`은 당분간 그대로 둔다 (비상용)

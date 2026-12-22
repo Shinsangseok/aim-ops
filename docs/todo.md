@@ -175,6 +175,7 @@
 - [x] 클라이언트 설정 `DNS = 10.10.2.16, 10.10.2.81`로 고치기 (12-22 팀원 PC 적용 완료. 12-22 변경: 예비 DNS는 server-vpn 안이 아니라 새 VM server-dns-b. 각자 한 줄, `docs/onboarding.md`. 서버 WireGuard 설정은 그대로)
 - [x] 파드(CoreDNS)에 예비 DNS 추가, 순서대로 (12-22 적용 완료, 반영 로그와 조회 확인. `docs/k8s-coredns.md`)
 - [ ] 두 대가 되면 zone serial이 늘 커지도록 `dns.yml` 수정 (12-21에 serial이 작아진 적 있음)
+- [ ] 서버 VM의 이름 조회를 우리 DNS로 연결 (12-22 배포 파일 준비, 시험 환경 확인. `docs/dns-client.md`). 순서: server-monitor → 우리 서버 → 담당자 합의 뒤 server-ci, 쿠버네티스 노드
 - [ ] (그다음) VPN 이중화 검토
 
 ## 관리자 기능 (2026-12-18 ~ 12-19)

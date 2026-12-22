@@ -1,0 +1,32 @@
+---
+# dns-client.yml 되돌리기 (2026-12-22). 설정 파일을 지워 클라우드 기본 DNS로 돌아간다. 설명: docs/dns-client.md
+#   ansible-playbook -i ansible/inventory-all.ini ansible/dns-client-remove.yml --limit server-monitor --check --diff
+#   ansible-playbook -i ansible/inventory-all.ini ansible/dns-client-remove.yml --limit server-monitor
+# --limit 없이 실행하면 [dnsclient]의 모든 서버를 되돌린다. 손으로 할 때는 그 서버에서:
+#   sudo rm /etc/NetworkManager/conf.d/90-aim-dns.conf && sudo nmcli general reload
+- name: 서버의 이름 조회를 클라우드 기본 DNS로 되돌리기
+  hosts: dnsclient
+  become: true
+  serial: 1
+  vars:
+    dns_client_conf: /etc/NetworkManager/conf.d/90-aim-dns.conf
+  tasks:
+    - name: 설정 파일 삭제
+      ansible.builtin.file:
+        path: "{{ dns_client_conf }}"
+        state: absent
+      register: dns_client_gone
+
+    - name: NetworkManager가 설정을 다시 읽음 (연결은 끊지 않음)
+      ansible.builtin.command: nmcli general reload
+      when: dns_client_gone is changed
+
+    - name: 지금 resolv.conf
+      ansible.builtin.shell: sleep 2; grep -E '^(search|nameserver|options)' /etc/resolv.conf || true
+      register: dns_client_now
+      changed_when: false
+      check_mode: false
+
+    - name: 결과 (미리 보기에서는 바뀌지 않은 값)
+      ansible.builtin.debug:
+        msg: "{{ dns_client_now.stdout_lines }}"

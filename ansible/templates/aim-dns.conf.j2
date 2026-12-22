@@ -1,0 +1,11 @@
+# Ansible이 관리하는 파일 (ansible/dns-client.yml). 직접 고치지 않는다.
+# 이 서버의 이름 조회를 우리 DNS로 보낸다: 주 DNS 먼저, {{ dns_client_timeout }}초 안에 답이 없으면 예비 DNS.
+# 되돌리기: 이 파일을 지우고 `nmcli general reload` (ansible/dns-client-remove.yml). 클라우드 기본 DNS로 돌아간다.
+[global-dns]
+{% if dns_client_search_list | length > 0 %}
+searches={{ dns_client_search_list | join(',') }}
+{% endif %}
+options=timeout:{{ dns_client_timeout }},attempts:{{ dns_client_attempts }}
+
+[global-dns-domain-*]
+servers={{ dns_servers | join(',') }}
