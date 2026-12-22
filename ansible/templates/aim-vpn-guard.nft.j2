@@ -1,0 +1,13 @@
+# Ansible이 관리하는 파일 (ansible/vpn-ha.yml). 직접 고치지 않는다
+# 하는 일: 대표 주소({{ vpn_vip }})가 아닌 주소로 "먼저 말을 거는" WireGuard 패킷을 버린다
+#   이유: 대표 주소를 넘겨준 서버가 예전 연결로 팀원 PC에 말을 걸면, PC가 그 서버의 주소로 따라가 버려
+#         다음 장애 때 자동으로 넘어오지 못한다 (docs/vpn-ha.md 6장)
+#   건드리지 않는 것: 대표 주소로 오가는 통신, 이 서버의 원래 주소로 이미 들어와 있는 접속 (예전 접속 주소를 쓰는 PC)
+table ip aimvpnha
+delete table ip aimvpnha
+table ip aimvpnha {
+    chain out {
+        type filter hook output priority 0; policy accept;
+        udp sport {{ wg_port }} ip saddr != {{ vpn_vip }} ct state new counter drop
+    }
+}

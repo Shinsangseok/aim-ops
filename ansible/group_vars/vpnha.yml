@@ -1,0 +1,10 @@
+# ===== VPN 이중화 (2026-12-22). 설명: docs/vpn-ha.md, 적용: ansible/vpn-ha.yml =====
+# 대표 주소 = 두 VPN 서버 가운데 "지금 일하는 쪽"이 갖는 주소.
+#   NHN 콘솔에서 가상 IP로 먼저 잡아 두고, 두 서버의 네트워크 인터페이스에 "추가 허용 주소"로 등록한 값과 같아야 한다
+vpn_vip: "10.10.1.201"
+vpn_ha_vrid: 77               # 두 서버가 서로를 알아보는 번호 (1~255). 같은 서브넷의 server-lb 이중화와 겹치지 않게 따로 정함
+vpn_ha_priority_main: 110     # 주 서버(server-vpn)의 우선순위. 높은 쪽이 대표 주소를 갖는다
+vpn_ha_priority_standby: 100  # 예비 서버(server-vpn-b)의 우선순위
+vpn_ha_advert_sec: 1          # 서로 "살아 있다"고 알리는 간격(초). 세 번쯤 못 들으면 예비가 넘겨받는다
+vpn_ha_check_sec: 2           # WireGuard 상태를 보는 간격(초). 두 번 연속 실패하면 대표 주소를 넘긴다
+vpn_ha_preempt_delay: 10      # 주 서버가 돌아온 뒤 대표 주소를 되찾기까지 기다리는 시간(초) [제안값]

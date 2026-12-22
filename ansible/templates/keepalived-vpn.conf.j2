@@ -1,0 +1,41 @@
+# Ansible이 관리하는 파일 (ansible/vpn-ha.yml). 직접 고치지 말고 group_vars/vpnha.yml을 고친 뒤 플레이북 실행
+global_defs {
+    router_id {{ inventory_hostname }}
+    enable_script_security
+    script_user root
+}
+
+# WireGuard가 일할 수 있는 상태인지 {{ vpn_ha_check_sec }}초마다 확인한다. 두 번 연속 실패하면 우선순위를 30 내려 대표 주소를 넘긴다
+vrrp_script aim_vpn_check {
+    script "{{ vpn_ha_libexec }}/aim-vpn-check.sh wg0"
+    interval {{ vpn_ha_check_sec }}
+    timeout 2
+    fall 2
+    rise 2
+    weight -30
+}
+
+vrrp_instance AIM_VPN {
+    state BACKUP                 # 두 대 모두 대기로 시작하고, 우선순위가 높은 쪽이 대표 주소를 갖는다
+    interface {{ ansible_default_ipv4.interface }}
+    virtual_router_id {{ vpn_ha_vrid }}
+    priority {{ vpn_ha_priority }}
+    advert_int {{ vpn_ha_advert_sec }}
+{% if inventory_hostname in groups['vpn'] %}
+    preempt_delay {{ vpn_ha_preempt_delay }}             # 주 서버만: 돌아온 뒤 이만큼 기다렸다가 대표 주소를 되찾는다
+{% endif %}
+    # 서브넷 전체에 알리지 않고 상대 서버에게만 알린다 (클라우드 네트워크용)
+    unicast_src_ip {{ ansible_default_ipv4.address }}
+    unicast_peer {
+{% for h in groups['vpnha'] if h != inventory_hostname %}
+        {{ hostvars[h].vpn_ha_addr | default(hostvars[h].ansible_host) }}
+{% endfor %}
+    }
+    virtual_ipaddress {
+        {{ vpn_vip }}/32 dev {{ ansible_default_ipv4.interface }}
+    }
+    track_script {
+        aim_vpn_check
+    }
+    notify "{{ vpn_ha_libexec }}/aim-vpn-notify.sh"
+}

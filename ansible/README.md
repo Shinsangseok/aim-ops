@@ -45,6 +45,7 @@ ansible-playbook -i ansible/inventory-all.ini ansible/dns.yml   --check --diff  
 ansible-playbook -i ansible/inventory-all.ini ansible/lb.yml    --check --diff      # server-lb (관리자 페이지 차단, docs/admin-access.md)
 ansible-playbook -i ansible/inventory-all.ini ansible/monitor.yml --check --diff     # server-monitor(관제) + 주 DNS의 속도 제한 처리기 (12-21, 순서는 파일 맨 위)
 ansible-playbook -i ansible/inventory-all.ini ansible/dns-client.yml --limit server-monitor --check --diff   # 서버의 이름 조회를 우리 DNS로 (12-22, 한 대씩. docs/dns-client.md)
+ansible-playbook -i ansible/inventory-all.ini ansible/vpn-ha.yml --check --diff      # VPN 이중화: 예비 server-vpn-b 설정 + 대표 주소 (12-22, docs/vpn-ha.md)
 ```
 - **DNS는 두 대다(12-21, 예비 server-dns-b).** 이름 목록(`group_vars/dns.yml`)을 바꾸면 위 `dns.yml` 줄처럼 `--limit` 없이 실행해 두 서버에 같이 넣는다. 실행이 끝날 때 두 서버의 목록 번호를 자동으로 비교하고, 다르면 빨간 글씨로 멈춘다. 예전 방식(`inventory-dns.ini`, 주 DNS 혼자)으로 실행해도 이 비교에 걸린다
 - 기존 서버별 인벤토리와 각 서버의 `~/aim-vpn-ansible`은 당분간 그대로 둔다 (비상용)
@@ -90,6 +91,7 @@ peers:
 - 삭제: 줄을 지우고 실행 → 서버에서 즉시 차단, 그 사람의 키·설정 파일 삭제
 - `ip`는 한 번 정하면 바꾸지 않는다. 이름·IP가 겹치면 실행 전에 멈춘다
 - 반영은 `wg syncconf`(reload)로 하므로 접속 중인 다른 사람은 끊기지 않는다
+- **VPN 서버가 두 대가 된 뒤(12-22, `docs/vpn-ha.md`)**: 위 "적용"(주 서버) 다음에 server-dns에서 `ansible/vpn-ha.yml`도 실행한다. 예비 서버에 같은 목록이 들어간다. 빼먹으면 지운 사람이 예비 서버에 남는다 (`vpn-ha.yml --tags verify`가 두 서버의 목록이 다르면 알려 준다)
 - 개발자 설정 파일은 개인 키를 포함한다. 1:1로만 전달한다
 - 설정 파일은 서버에 복사본을 만들지 말고 PC로 바로 받는다 (PC PowerShell, VPN 연결 상태):
   ```powershell
@@ -121,6 +123,7 @@ sudo ansible-playbook -i ansible/inventory.ini ansible/site.yml
 sudo systemctl restart wg-quick@wg0                                  # 서버 키를 바꿨다면
 ```
 새 `clients/<이름>.conf`를 1:1로 전달하고, 임시 SSH 규칙을 삭제한다.
+- VPN 서버가 두 대일 때(12-22): 서버 키를 바꿨다면 이어서 server-dns에서 `ansible/vpn-ha.yml`을 실행하고, 예비 서버(server-vpn-b)에서도 `sudo systemctl restart wg-quick@wg0`을 한다. 두 서버의 키가 다르면 전환됐을 때 아무도 붙지 못한다
 
 > 키를 읽는 작업은 `no_log`, 키가 들어가는 템플릿은 `diff: false`라서 `--check --diff`나 `-v`로 실행해도 키가 화면에 나오지 않는다.
 
