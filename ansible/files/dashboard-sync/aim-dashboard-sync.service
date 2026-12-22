@@ -1,0 +1,7 @@
+[Unit]
+Description=AIM dashboard sync (Gitea -> load balancers)
+
+[Service]
+Type=oneshot
+User=rocky
+ExecStart=/usr/local/bin/aim-dashboard-sync

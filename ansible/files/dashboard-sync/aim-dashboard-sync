@@ -1,0 +1,30 @@
+#!/bin/bash
+# AIM 대시보드 자동 반영 (server-dns 에서 30초마다 실행, aim-dashboard-sync.timer)
+# Gitea 저장소(sangseok/aim-dashboard, main)를 받아 내용이 바뀌었으면 로드밸런서 두 대에 풀어 놓는다.
+# - 대시보드 폴더만 덮어쓴다. Nginx 설정/인증서는 건드리지 않고 Nginx 재시작도 없다.
+# - README.md 는 공개 주소에 올리지 않는다. 저장소에서 지운 파일은 서버에서 자동으로 지워지지 않는다.
+# 멈추기: sudo systemctl disable --now aim-dashboard-sync.timer
+set -u
+URL=http://10.10.2.12:3000/sangseok/aim-dashboard/archive/main.tar.gz
+HOSTS="10.10.1.105 10.10.1.52"
+KEY=/home/rocky/.ssh/aim-ansible
+DEST=/usr/share/nginx/html/aim-dashboard
+D=/home/rocky/.aim-dashboard-sync
+
+mkdir -p "$D" && cd "$D" || exit 1
+curl -fsS -m 20 -o new.tar.gz "$URL" || { echo "저장소를 받지 못함"; exit 1; }
+rm -rf new && mkdir new && tar -xzf new.tar.gz -C new --strip-components=1 || { echo "압축 풀기 실패"; exit 1; }
+[ -s new/index.html ] || { echo "index.html 이 없어 반영하지 않음"; exit 1; }
+SUM=$(cd new && find . -type f -exec sha256sum {} + | sort -k2 | sha256sum | cut -d' ' -f1)
+
+RC=0
+for h in $HOSTS; do
+  [ "$(cat "done-$h" 2>/dev/null)" = "$SUM" ] && continue
+  if ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new "rocky@$h" \
+      "sudo tar -xzf - -C $DEST --strip-components=1 --exclude=README.md --no-same-owner && sudo restorecon -R $DEST" < new.tar.gz; then
+    echo "$SUM" > "done-$h"; echo "반영 완료: $h (${SUM:0:12})"
+  else
+    echo "반영 실패: $h (다음 실행 때 다시 시도)"; RC=1
+  fi
+done
+exit $RC
