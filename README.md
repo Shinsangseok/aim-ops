@@ -204,3 +204,9 @@ python3 -m unittest discover -s tests -t .
 | AI 모델 시험 10문제 + 인계 메모 시험 (llm-choice 5장) | Ollama 설치 뒤 (12-20 설치됨: qwen3 1.7b·4b) |
 | 실행 기록(JSONL)을 시안 화면(`demo-intrusion.html`)에서 재생 | 실험 기록이 생긴 뒤 |
 | 기준값 조정 (처리 능력, 탐지 기준, 발생 속도) | 리허설 |
+
+## DNS 장애 시나리오 시연
+
+DNS 장애 탐지 및 모니터링 대시보드의 동작 화면입니다.
+
+![DNS 장애 시나리오 시연](docs/dns-security/images/dns-demo.gif)
