@@ -1,6 +1,6 @@
 # 12-23 작업 기록
 
-> 하루 요약. DNS 이중화 시연 화면을 팀 사이트 `https://aimw.duckdns.org/dns`에 올리고, 실제 DNS 상태와 관리자 전용 [장애 생성]까지 연결했다. 원리, 사용법, 발표 순서는 [dns-security/it-infra-live.md](dns-security/it-infra-live.md)에 있다.
+> 하루 요약. DNS 이중화 시연 화면을 팀 사이트 `https://aimw.duckdns.org/dns`에 올리고, 실제 DNS 상태와 관리자 전용 [장애 생성]까지 연결했다. 원리, 사용법, 발표 순서는 [dns-security/ha-demo.md](dns-security/ha-demo.md)에 있다.
 
 ## 한 일
 
@@ -27,7 +27,7 @@ PR 번호는 Gitea `vanilla-3tier-arch` 기준이다.
 | 팀 사이트 배포 뒤 [장애 생성] 4번 (17:27, 17:35, 18:16, 22:49) | 4번 모두 예비 DNS가 응답을 유지. 두 DNS를 쓰는 곳의 조회 실패 0초, 정상 복귀 |
 | 두 DNS 서버를 모두 끔 (22:00) | 약 1분 51초 동안 내부 이름 조회 중단. 화면도 `중단`으로 표시. 팀 사이트는 계속 열림 |
 
-관제가 약 2초 간격으로 잰 값이라 그보다 짧은 끊김은 잡지 못할 수 있다. 시각별 결과는 [it-infra-live.md](dns-security/it-infra-live.md) 5장에 있다.
+관제가 약 2초 간격으로 잰 값이라 그보다 짧은 끊김은 잡지 못할 수 있다. 시각별 결과는 [ha-demo.md](dns-security/ha-demo.md) 7장에 있다.
 
 ## 결정과 이유
 

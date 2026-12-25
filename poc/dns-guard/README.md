@@ -9,7 +9,7 @@ DNS 장애를 찾아서, 원인을 분석하고, 안전 검사와 사람 승인�
 
 위 그림은 **시뮬레이터**로 돌린 실제 관제 화면입니다(숫자는 가짜, AI 끔, 기다리는 구간은 빠르게). 실험망에서 돌린 결과는 1장의 실측 기록에 있습니다.
 
-**12-21 추가: 예비 DNS 보기와 지도 화면.** `--standby <주소>`로 켜면 관제가 예비 DNS에도 같은 확인 조회를 보내고(통계가 열려 있으면 받은 쿼리 수도 읽음), "이름 조회가 실패한 시간"을 주 DNS만 쓰는 PC와 두 DNS를 쓰는 PC로 나눠 잽니다. 예비 DNS는 **보기만** 하고 설정은 바꾸지 않습니다. 같은 상태와 버튼을 쓰는 지도 화면이 `/ha`에 생겼습니다(화면 파일은 [docs/dns-security/demo-ha.html](../../docs/dns-security/demo-ha.html) 하나). 시뮬레이터로만 확인했고 **실제 서버에서는 [미검증]** 입니다. 계획은 [plan-ha.md](../../docs/dns-security/plan-ha.md).
+**12-21 추가: 예비 DNS 보기와 지도 화면.** `--standby <주소>`로 켜면 관제가 예비 DNS에도 같은 확인 조회를 보내고(통계가 열려 있으면 받은 쿼리 수도 읽음), "이름 조회가 실패한 시간"을 주 DNS만 쓰는 PC와 두 DNS를 쓰는 PC로 나눠 잽니다. 예비 DNS는 **보기만** 하고 설정은 바꾸지 않습니다. 같은 상태와 버튼을 쓰는 지도 화면이 `/ha`에 생겼습니다(화면 파일은 [docs/dns-security/demo-ha.html](../../docs/dns-security/demo-ha.html) 하나). 12-21 밤부터 운영 서버(`server-monitor`)에서 쓰고 있습니다. 지금 화면과 시연 방법은 [ha-demo.md](../../docs/dns-security/ha-demo.md), 계획은 [plan-ha.md](../../docs/dns-security/plan-ha.md)에 있습니다.
 
 ### 용어
 
@@ -226,7 +226,7 @@ python3 -m unittest discover -s tests -t .
 
 ---
 
-## 5-1. 운영 DNS에 연결 (12-21 밤, 서버 적용 전)
+## 5-1. 운영 DNS에 연결 (12-21 밤 적용)
 
 실험망 3대 대신 운영 DNS 두 대를 보게 하는 방법입니다. 계획과 되돌리기는 `docs/dns-security/plan-ha.md` 7-4.
 
@@ -237,21 +237,21 @@ python3 -m unittest discover -s tests -t .
 | 바꿀 수 없는 것 | 속도 제한을 걸 수 있는 대역(실험망 10.10.10.0/24). 장소 파일에 넣으면 관제가 시작하지 않음 |
 | 공격 질문 | attack-sim(옛 lab-ci)에서 주 DNS로. `flood.py`의 대상과 세기는 attack-sim에서 손으로 바꿈 (운영 대상은 초당 300건) |
 | 주 DNS의 처리기 | `lab-dns/dnsguard-cmd`와 `dnsguard.nft`를 그대로 씀. `rocky` 계정 + sudo로 부름 (SSH 설정을 바꾸지 않으려고) |
-| 실행 | 서비스로 자동 실행(12-22, `dnsguard.service`. 서버가 켜지면 같이 켜짐). 화면은 `http://monitor.aim.internal` (VPN). 포트 80은 운영 서비스에서만 지정하고 기본값은 8080 그대로. 승인 코드는 화면에 자동으로 채워짐 |
+| 실행 | 서비스로 자동 실행(12-22, `dnsguard.service`. 서버가 켜지면 같이 켜짐). 화면은 `http://demo.aim.internal` (VPN. 예전 이름 `monitor.aim.internal`은 12-22에 닫음). 포트 80은 운영 서비스에서만 지정하고 기본값은 8080 그대로. 승인 코드는 화면에 자동으로 채워짐 |
 | 전환 시험 (화면 단추, 12-22) | 지도 화면의 "전환 시험" 단추. 관제가 주 DNS에 정해진 명령(`cut`)을 보내면 주 DNS가 **시험 사용자의 질문만** 30초 버림(관제 주소 + 시험용 출발 포트). 시험 사용자는 예비 DNS로 넘어가고, 30초 뒤 스스로 풀려 주 DNS로 복귀. 시험 중에 다시 누르면 바로 복귀(`uncut`). 버릴 주소는 명령으로 받지 않고 주 DNS의 파일(`/etc/dnsguard/test-client`, `monitor.yml`이 적음)에서만 읽음. 운영 DNS와 팀원 PC는 그대로 |
 | 전환 시험 (실제 PC) | 발표자 PC에서 `presenter-pc/failover-test.cmd` 더블클릭. 그 PC에서만 주 DNS로 가는 길을 30초 막고 이름을 계속 조회한 뒤 스스로 풂. PC의 VPN 설정에 예비 DNS 주소가 있어야 함 |
 | 주 DNS 정지 (화면 단추, 12-22, 평소 꺼짐) | 지도 화면의 "주 DNS 정지" 단추. 주 DNS가 **모든 이름 질문**을 30초 버림 → 예비 주소를 아는 PC와 파드는 스스로 예비 DNS로 → 30초 뒤 스스로 풀림. 운영에 영향이 있으므로 켜는 옵션을 붙여 배포했을 때만 동작. 자세한 내용은 아래 5-2 |
 
 ## 5-2. 주 DNS 정지 시연 (12-22, 평소 꺼짐)
 
-주 DNS를 실제로 끊고, 팀 전체의 이름 조회가 예비 DNS로 이어지는 것을 보여 주는 단추입니다. 계획과 실행 순서는 `docs/dns-security/plan-ha.md` 8-5.
+주 DNS를 실제로 끊고, 팀 전체의 이름 조회가 예비 DNS로 이어지는 것을 보여 주는 단추입니다. 지금 쓰는 화면과 발표 순서는 `docs/dns-security/ha-demo.md`, 처음 계획과 실행 기록은 `docs/dns-security/plan-ha.md` 8-5.
 
 | 항목 | 내용 |
 |---|---|
 | 하는 일 | 주 DNS의 방화벽이 모든 이름 질문(UDP·TCP 53)을 정해진 시간 동안 버림. DNS 프로그램은 끄지 않음 → 관제가 숫자를 계속 읽음 |
 | 켜는 방법 | `ansible/monitor.yml`을 켜는 옵션(`-e outage_demo=true`)과 함께 실행. 옵션 없이 다시 실행하면 꺼짐 |
 | 켜면 바뀌는 것 | ① 관제가 `--outage-demo`로 실행돼 단추가 보임 ② 주 DNS에 허용 파일(`/etc/dnsguard/outage-allowed`)이 생겨 처리기가 정지 명령을 받음. 둘 다 있어야 동작 |
-| 시간 | 기본 30초(`config.py`의 `OUTAGE_SEC`). 처리기의 한도는 60초. 명령에는 초만 넣을 수 있음 |
+| 시간 | 기본 **15초**(`config.py`의 `OUTAGE_SEC`. 12-22 밤에 30초에서 줄임). 처리기의 한도는 60초. 명령에는 초만 넣을 수 있음 |
 | 시작 조건 | 평소 상태, 주 DNS와 예비 DNS가 이름 전부에 답함, 전환 시험·공격 시연과 겹치지 않음 |
 | 스스로 복구 | 기한이 지나면 주 DNS의 커널이 목록을 비움. 관제가 멈춰도 풀림 |
 | 바로 복구 | 정지 중에는 같은 단추가 "주 DNS 바로 복구"로 바뀜 |

@@ -1,212 +1,143 @@
-# dns-guard: DNS 장애 대응 관제 프로그램 (PoC)
+# aim-ops
 
-DNS 장애를 찾아서, 원인을 분석하고, 안전 검사와 사람 승인을 거쳐 차단합니다. 그 뒤 실제로 복구됐는지 숫자로 확인하고, 모든 과정을 기록합니다.
-설계는 [../../docs/dns-security/summary.md](../../docs/dns-security/summary.md)(요약본) 4장과 6장을 따릅니다.
+AIM(CNC WearPoint) 서비스의 **인프라 운영 저장소**입니다. VPN, 내부 DNS, 공개 입구, 내부 도구 주소, DNS 관제를 Ansible 코드와 문서로 관리합니다.
 
-![관제 화면: 장애 발생 → 승인 → 복구 확인 → 폭주가 끝난 뒤 해제 → 사건 요약](images/control-demo.gif)
-
-위 그림은 **시뮬레이터**로 돌린 실제 관제 화면입니다(숫자는 가짜, AI 끔, 기다리는 구간은 빠르게). 실험망에서 돌린 결과는 1장의 실측 기록에 있습니다.
-
-### 용어
-
-| 용어 | 뜻 |
+| 찾는 것 | 있는 곳 |
 |---|---|
-| 쿼리 · QPS | DNS에 "이 도메인 주소가 뭐야?"라고 묻는 것 한 번 · 초당 쿼리 수 |
-| NXDOMAIN 비율 | 쿼리 중 "그런 도메인 없음"으로 답한 비율. zone 파일(아래)에 없는 `xxx.aim.internal`을 물으면 이 답이 나옴. 평소에는 거의 0% |
-| 랜덤 서브도메인 공격 | `x7k2q.aim.internal`처럼 없는 도메인을 마구 물어 DNS를 지치게 하는 공격 (PRSD, Water Torture). 이번 장애 시나리오 |
-| 대량 쿼리 공격 | 있는 도메인이라도 양으로 밀어붙이는 공격 |
-| 베이스라인 | 평소 쿼리 수의 **평균**. 켠 뒤 20초 동안 2초마다 읽은 값으로 평균을 내고, 그 뒤로는 이상이 없을 때만 조금씩 고침(이동 평균). AI 학습이 아니라 평균 계산. 탐지 기준 = 베이스라인 × 3 (최소 초당 200) |
-| 정상 조회 확인 (프로브) | 관제 VM이 2초마다 내부 도메인 6개(gitea, jenkins …)를 직접 조회해 보는 것. 화면의 `6/6`은 6개 중 답이 온 수, ms는 답이 온 조회의 평균 시간 |
-| 출발지 · 출처 | 쿼리를 보낸 주소 · 폭주를 일으킨 것으로 보이는 출발지 (`SRC_1`) |
-| 차단 목록 | 실험 DNS의 nftables 표. 여기 오른 주소의 쿼리는 BIND에 닿기 전에 떨어짐 |
+| 서비스 코드 (화면, 백엔드) | Gitea `vanilla-3tier-arch` |
+| 쿠버네티스 배포 설정 | Gitea `aim-deploy` |
+| 서버 설정, 네트워크, 운영 문서 | **이 저장소** |
 
-### 이름 목록(zone 파일)은 어디에
+> 용어: **Primary**는 평소에 일하는 서버, **Secondary**는 대신 받을 서버입니다. 예전 기록과 코드 주석의 "주", "예비"와 같은 말입니다.
 
-BIND가 "이 도메인은 이 주소"라고 답할 때 보는 목록 파일입니다. 여기 없는 `aim.internal` 이름을 물으면 NXDOMAIN으로 답합니다.
+## 1. 지금 구성
 
-| 서버 | 파일 | 누가 만드나 |
+```mermaid
+flowchart LR
+  user[인터넷 사용자] --> lbvip
+  pc[VPN 팀원 PC] --> vpnvip
+
+  subgraph lb[공개 입구]
+    lbvip([대표 주소 10.10.1.200]) --> lb1[server-lb]
+    lbvip -.-> lb2[server-lb-b]
+  end
+
+  subgraph vpn[VPN]
+    vpnvip([대표 주소 10.10.1.201]) --> v1[server-vpn]
+    vpnvip -.-> v2[server-vpn-b]
+  end
+
+  subgraph dns[내부 DNS]
+    d1[server-dns]
+    d2[server-dns-b]
+  end
+
+  lb1 --> k8s[쿠버네티스 · 서비스]
+  v1 -->|이름 조회| d1
+  v1 -.->|답이 없을 때| d2
+  v1 -->|관리자 페이지| lbvip
+  v1 --> ci[server-ci · 개발 도구]
+  k8s -->|aim.internal 조회| d1
+  k8s -.->|답이 없을 때| d2
+  mon[server-monitor · DNS 관제] -->|약 2초마다 확인| dns
+```
+
+실선은 평소 길, 점선은 Primary가 멈췄을 때의 길입니다.
+
+| 서버 | 사설 주소 | 역할 |
 |---|---|---|
-| 실험 DNS (lab-dns 10.10.10.10) | `/var/named/aim.internal.zone` | 12-20 운영 파일을 손으로 복사 (ns1만 10.10.10.10). 저장소 사본은 `lab-dns/aim.internal.zone` |
-| 운영 DNS (server-dns 10.10.2.16) | `/var/named/aim.internal.zone` | **Ansible**: `group_vars/dns.yml`의 `dns_records`를 고친 뒤 플레이북 실행. 손으로 고치면 다음 실행 때 덮어써짐 |
+| server-lb / server-lb-b | 10.10.1.52 / 10.10.1.105 | 공개 입구 (Nginx). `https://aimw.duckdns.org` |
+| server-vpn / server-vpn-b | 10.10.1.77 / 10.10.1.101 | VPN (WireGuard, UDP 51820) |
+| server-dns / server-dns-b | 10.10.2.16 / 10.10.2.81 | 내부 DNS (BIND). server-dns는 Ansible 제어 노드도 겸함 |
+| server-monitor | 10.10.2.60 | DNS 관제 |
+| server-ci | 10.10.2.12 | Gitea, Jenkins, Zot, SonarQube, 내부 도구 입구(Nginx) |
 
-- **BIND가 이 파일을 찾는 길:** 설정 파일 `/etc/named.conf`의 두 줄 `directory "/var/named";`(파일은 이 폴더에서 찾음)와 `zone "aim.internal" { file "aim.internal.zone"; }`(`aim.internal` 이름은 이 파일을 봄)가 합쳐져 `/var/named/aim.internal.zone`이 됩니다.
-- **내용 보기:** 그 서버에서 `sudo cat /var/named/aim.internal.zone`. 실험 DNS에는 ns1, vpn, gitea, jenkins, zot, sonar, grafana, argocd 8개가 있습니다.
-- **12-20 실험 DNS 답 확인:** `gitea.aim.internal` → 10.10.2.12, 목록에 없는 이름 → NXDOMAIN, `google.com` → REFUSED(실험 DNS는 바깥 이름을 대신 찾아 주지 않음).
-- PC나 서버 자신의 `/etc/hosts`(Windows는 `C:\Windows\System32\drivers\etc\hosts`)는 그 기계 혼자 쓰는 수첩입니다. 거기 없으면 DNS에 물으러 갈 뿐이고, NXDOMAIN은 DNS 서버만 답합니다.
+## 2. 이중화 현황
 
-| 순서 | 하는 일 | 요약본 |
-|---|---|---|
-| 탐지 | 2초마다 BIND 숫자를 읽고, 10초 평균이 기준을 **2번 연속** 넘으면 이상으로 봄 | 4-6 |
-| 분석 | 규칙 분석으로 출처(`SRC_1`)를 찾고, 대응안을 1·2순위로 냄. AI는 같은 숫자로 교차 확인만 함 | 4-7, llm-choice 4장 |
-| 승인 대기 중 폭주가 멈추면 | 10초 넘게 멈추면 **승인을 거절**(멈춘 서버를 막으면 정상 쿼리만 막힘). 사람이 '사건 종료'로 조치 없이 끝냄 | 12-20 실측 |
-| 안전 검사 | 1순위 "모든 출발지 제한"은 ✖, 2순위 "SRC_1만 5분 차단"은 ✔ | 4-7, 6장 |
-| 승인 | 사람이 화면에서 승인해야 실행함. 실행 직전에 안전 검사를 한 번 더 함 | 6장 |
-| 차단 | 실험 DNS의 nftables 차단 목록에 올림. 기한이 지나면 스스로 풀림 | 4-7 |
-| 복구 확인 | 3가지를 10초 동안 유지해야 통과. 60초 안에 못 하면 "운영자 판단 필요" | 4-8 |
-| 재확인 | 만료 1분 전에 폭주가 계속되면 연장을 제안함(사람 승인, 최대 15분) | 4-9 |
-| 기록 | SQLite 감사 로그와 실행 기록 파일(JSONL, 발표 재생용) | 5-1 |
-| 사건 요약 | 사건이 끝나면 프로그램이 기록에서 **사실 표**를 뽑고, AI가 **인계 메모 초안**을 씀. 초안의 숫자를 사실 표와 대조해서 틀리면 버림 | llm-choice 4-3 |
-
----
-
-## 1. 지금 어디까지 확인됐나
-
-| 부분 | 상태 |
-|---|---|
-| 관제 흐름 전체 (탐지 → 기록) | **확인됨 (가짜 숫자).** 시뮬레이터로 13개 시나리오를 끝까지 돌림 |
-| 안전 검사 · 복구 확인 · AI 답 거르기 · 메모 숫자 대조 | **확인됨 (가짜 숫자).** 자동 시험 48개 통과 (Python 3.13, **Rocky 9 기본과 같은 3.9**) |
-| 승인 화면 | **확인됨 (가짜 숫자).** 브라우저에서 장애 발생 → 승인 → 복구 확인까지 눌러 봄 |
-| 실험 DNS 명령 처리기의 입력 검사 · 쿼리 기록 해석 | **확인됨.** 12-20 lab-dns(BIND 9.16.50)의 실제 쿼리 기록(querylog) 3줄로 시각·출발지·도메인을 바르게 읽음 |
-| nftables 차단 목록 · 처리기의 block/unblock/list | **확인됨.** 12-20 lab-dns에서 .20을 30초 차단 → 목록에 남은 29초 → 해제 → 빈 목록, 관제 VM(.30) 차단은 "보호 주소"로 거부 |
-| BIND 통계 읽기 | **확인됨.** 12-20 관제 VM에서 `:8053/json/v1/server`의 `nsstats`로 Requestv4·QryNXDOMAIN을 읽음 |
-| 출발지 집계 (`sources`) | **확인됨.** 12-20 정상 쿼리(.20)가 10초에 198건으로 셈 |
-| 관제 → 두 VM SSH 정해진 명령 | **확인됨.** 12-20 관제 VM에서 root+관제 열쇠로 `list`·`status` 성공, `bash`는 거부, 다른 VM의 열쇠로는 접속 거부. 호스트 열쇠 지문은 사람이 처음 접속할 때 본 값과 같음 |
-| AI(Ollama) 호출 | **호출은 됨, 답의 품질은 미검증.** 12-20 다섯 번째 실행에서 교차 확인·인계 메모 모두 답을 받음. 맞는 답인지는 모델 시험(llm-choice 5장)에서 확인 |
-| 처리 능력 제한 값 (CPU 4%) | **실측으로 정함, 효과는 미검증.** 폭주 중 named CPU 7~8%보다 낮게 묶음 |
-
-### 실험망 실측 기록
-
-| 날짜 | 실행 | 결과 | 고친 것 |
+| 대상 | 넘어가는 방식 | 운영에서 확인한 결과 | 문서 |
 |---|---|---|---|
-| 12-20 | 첫 공격 시험 (AI 끔, **CPU 제한 없음**) | 주입 후 5.5초에 탐지, 출처 .20 100%, 안전 검사 1순위 ✖·2순위 ✔. **초당 2,423건에서도 정상 조회 확인 6/6·0.5ms → BIND가 버팀 (장애가 안 남)** | CPU 제한이 필요하다는 실측 근거 |
-| 12-20 | 같은 실행, 승인이 탐지 3분 뒤 | 폭주(120초)가 먼저 끝났는데 "복구 확인 통과"로 기록됨. 막힌 446건은 .20의 **정상 쿼리** | 복구 확인 ①을 "폭주 수준(초당 200건 이상)이 막힘"으로 고침, `late_approve` 시나리오 추가 |
-| 12-20 | 같은 실행 | 폭주가 막 시작될 때 베이스라인이 22.7 → 29.4로 오염 | NXDOMAIN 비율이 높을 때도 베이스라인 평균에 넣지 않게 고침 |
-| 12-20 | 두 번째 공격 시험 (CPU 4%) | 폭주 중 정상 조회 6/6·**47.1ms** (제한 없을 때 0.5ms). 느려졌지만 기준(100ms) 안. 폭주가 끝난 뒤에도 화면이 "승인 대기"로 남음 | 승인 대기 중 폭주가 10초 넘게 멈추면 화면과 기록에 "폭주 멈춤, 다시 판단" 표시. 화면을 한 줄 상태 + 단계 + 큰 숫자 3개로 단순화 |
-| 12-20 | CPU 측정 (폭주만, 관제 없이) | named CPU: 평소 0~1%, 폭주 중 7~8% (1코어 기준) | CPU 제한 값을 50% → 4%로 정함 |
-| 12-20 | 같은 실행 | AI를 끈 실행인데 "AI 응답 없음"으로 표시 | "AI 끔 (--no-ai)"으로 표시 |
-| 12-20 | 세 번째 실행 (CPU 4%, 화면 단순화 뒤) | 69초 탐지 → 190초 "폭주 멈춤" 표시 → **477초 승인** → .20의 정상 쿼리만 막힘 → 복구 확인 ① ✖ (맞게 실패) → 사람이 해제 → 운영자 판단 필요 | 멈춘 지 10초가 넘은 폭주는 **승인을 거절**하고 '사건 종료'만 남김. `late_approve`를 이 경우로 바꾸고, 승인 순간 끝나는 경우는 `ends_at_approval`로 따로 둠 |
-| 12-20 | 네 번째 실행 (CPU 4%) | 복구 확인 통과 뒤 폭주(120초)가 끝나기 전에 '차단 해제' → 폭주가 다시 BIND로 들어와 새 사건으로 탐지 → 다시 "사람 승인" (**맞는 동작**: 공격이 계속되는데 풀었음) | 화면에 "지금도 폭주를 막는 중 (초당 N건): 지금 풀면 새 사건으로 탐지됨" 표시, 해제 기록에 풀기 직전 막히던 수를 남김. 새 사건이 시작돼도 앞 사건의 메모를 지우지 않음 |
-| 12-20 | 다섯 번째 실행 (CPU 4%, AI 켬 — **모델 시험 전 관찰, 증거 아님**) | 폭주 중 정상 조회 확인 **4/6** (일부 조회 실패 = **실제 장애**). 38초 탐지(초당 810건, NXDOMAIN 97%, .20이 100%) → 94초 승인 → 차단 24초 뒤 복구 확인 통과 → 폭주가 끝난 뒤(막히던 수 초당 22건) 172초 해제, 다시 탐지 없음, 끝날 때 6/6. AI 교차 확인은 "규칙과 다른 판단". qwen3:1.7b 메모는 숫자 대조는 통과했지만 **틀린 문장 여러 개** (97%를 "폭주 비율"로, 초당 810건을 "810개 요청"으로, 기한 300초를 "300초 지속"으로, "5분 동안 폭주 없음") | 사실 표에서 **차단 기한과 실제 차단 시간을 나눔** (78초, 사람이 해제). AI에게 주는 항목 이름을 한국어로, 값에 단위를 붙임(memo-v2, 용어를 바꾼 지금은 memo-v3). 화면 표시를 "숫자는 기록에 있는 값만 씀, 뜻은 확인 못 함"으로 고침 |
-| 12-20 | 여섯 번째 실행 (CPU 4%, 용어 바꾼 뒤) | 승인 대기 화면 제목이 "쿼리의 **100%**가 한 곳에서 옴"으로 보임. 실제로는 관제 VM(.30)의 정상 조회(초당 약 3건)가 섞여 있어 **약 99.8~99.9%** (계산값, 화면에는 안 나옴)인데 반올림으로 100%가 됨. 제안 문장도 "할까요?" 말투와 "은(는)"이 섞여 어색하다는 지적 (사용자) | 진짜 전부일 때만 100%, 아니면 99%까지 표시(`share_pct`, 시험 추가). 제목은 "랜덤 서브도메인 공격 의심 — 승인 대기", 아래에 "출처 후보: 주소 · 이 주소의 쿼리 지금 초당 N건"(비율 대신 지금 건수. 탐지 순간 값은 폭주 시작 구간이 섞여 낮게 나와 쓰지 않음. 비율은 안전 검사 기록에만)과 "조치안: 이 출발지만 5분 차단 (승인하면 실행) · 안전 검사 탈락: …"으로 나눔. 출처는 프로그램이 숫자로만 찾은 것이라 "후보"로 적음 |
+| 공개 입구 (12-21) | 두 서버가 대표 주소 `10.10.1.200`을 주고받음 | 대표 주소 이동 약 1초, HTTPS 정상 응답까지 약 4초 | [lb-ha.md](docs/lb-ha.md) |
+| 내부 DNS (12-21~22) | 묻는 쪽이 주소 두 개를 알고, 답이 없으면 **스스로** Secondary에 물음 | Primary를 15초 멈춘 시험에서 조회 실패 0초 (약 2초 간격으로 측정) | [dns-ha.md](docs/dns-ha.md) |
+| VPN (12-22) | 두 서버가 대표 주소 `10.10.1.201`을 주고받음 | 대표 주소 이동 1초, PC는 15초 뒤 스스로 다시 연결 | [vpn-ha.md](docs/vpn-ha.md) |
 
-> 시뮬레이터의 숫자는 모두 가짜입니다. 발표 화면에 쓰는 기록은 실험망에서 만든 것만 씁니다(요약본 5-1).
+### DNS 장애 시나리오 시연
 
----
-
-## 2. 폴더 구성
-
-| 위치 | 어느 VM | 내용 |
-|---|---|---|
-| `control/` | 관제 VM (10.10.10.30) | 관제 프로그램. Python 기본 기능만 써서 설치할 패키지가 없음 |
-| `lab-dns/` | 실험 DNS (10.10.10.10) | BIND 전체 설정(`named.conf`)과 이름 목록(`aim.internal.zone`), 정해진 명령 처리기, nftables 차단 목록, CPU 제한 |
-| `ci-role/` | server-ci 역할 (10.10.10.20) | 정상 쿼리와 감염 모드(랜덤 서브도메인 공격) 쿼리 발생기, 정해진 명령 처리기 |
-| `tests/` | 어디서나 | 자동 시험 |
-
-`control/` 안의 파일. 코드를 처음 읽는다면 **config → detector → analyzer → safety → engine → verify** 순서가 쉽습니다 (흐름 순서와 같음). 함수마다 한 줄 설명이 있습니다.
-
-| 파일 | 맡은 일 |
-|---|---|
-| `config.py` | 주소, 보호 목록, 시간, 기준값 (모두 [제안값]) |
-| `detector.py` | 10초 평균, 베이스라인(이동 평균) 계산, 2번 연속 판정, 후보 `SRC_1` |
-| `analyzer.py` | 규칙 판단과 대응안 1·2·3순위 |
-| `safety.py` | 안전 검사 |
-| `ai.py` | AI 호출. 교차 확인(보기 중에서만 고름, 25초 한도)과 인계 메모(90초 한도) |
-| `memo.py` | 사건이 끝나면 기록에서 사실 표를 뽑고, AI 메모 초안의 숫자·주소·명령·한자를 검사 |
-| `verify.py` | 복구 확인 3가지 |
-| `engine.py` | 전체 흐름(상태)과 사람 버튼 |
-| `audit.py` | 감사 로그(SQLite)와 실행 기록(JSONL) |
-| `web.py` | 승인 화면 |
-| `sources.py` | 숫자 읽기 (가짜 실험망 / 실제 실험 DNS), 차단 목록 바꾸기, 정상 조회 확인 |
-| `dnsproto.py` | DNS 쿼리 한 개 보내고 답 읽기 (정상 조회 확인용) |
-| `text.py` | 감사 로그 한 건을 사람이 읽는 한국어 한 줄로 (화면·시뮬레이터) |
-| `clock.py` | 실제 시계 / 시뮬레이터용 가상 시계 |
-| `sim.py` | 시뮬레이터 |
-| `main.py` | 실제 실험망에서 실행 |
-
----
-
-## 3. VM 없이 돌려 보기
-
-Python 3.9 이상만 있으면 됩니다. `poc/dns-guard` 폴더에서 실행합니다.
-
-모든 시나리오를 한 번에 (가상 시계라 몇 초 만에 끝남):
-
-```bash
-python3 -m control.sim all
-```
-
-승인 화면을 띄우고 직접 눌러 보기 (5배속). 터미널에 찍히는 **승인 코드**를 화면에 넣습니다:
-
-```bash
-python3 -m control.sim main --web --speed 5
-```
-
-브라우저에서 `http://127.0.0.1:8080/`을 열고 "장애 발생"을 누른 뒤, 승인 대기가 뜨면 "승인"을 누릅니다.
-
-자동 시험:
-
-```bash
-python3 -m unittest discover -s tests -t .
-```
-
-### 시나리오와 결과 (가짜 숫자)
-
-| 시나리오 | 상황 | 결과 |
-|---|---|---|
-| `main` | server-ci 역할이 랜덤 서브도메인 공격 (초당 2,400건, 120초) | 감지 4초 → 승인 → 차단 후 20초에 복구 확인 → 재확인 "폭주 멈춤" → 5분 뒤 자동 해제 |
-| `persist` | 폭주가 멈추지 않음 | 연장 제안 3번 (승인) → 15분 도달 → 운영자 판단 필요 |
-| `spread` | 4곳으로 흩어진 폭주 | 한 출발지 후보 없음 → 실행할 대응안 없음 → 운영자 판단 필요 |
-| `protected` | 출처가 VPN 사용자 주소 | 보호 대상이라 차단 거부 → 운영자 판단 필요 |
-| `two_sources` | 두 곳에서 폭주 (53% / 47%) | 큰 쪽만 차단 → 복구 확인 ② 실패 → 운영자 판단 필요 (**성공으로 치지 않음**) |
-| `ai_timeout` | AI가 25초 안에 답 없음 | "AI 응답 없음 → 규칙 판단으로 진행", 흐름은 계속 |
-| `ai_mismatch` | AI가 다른 후보를 고름 | "불일치 ⚠" 표시, 대응안은 그대로이고 사람이 판단 |
-| `ai_garbage` | AI가 명령이 섞인 글을 냄 | 형식 오류로 받지 않음, 규칙 판단으로 진행 |
-| `reject` | 사람이 거부 | 아무것도 실행하지 않음 → 운영자 판단 필요 |
-| `late_approve` | **12-20 실측에서 찾은 경우.** 승인이 늦어 폭주가 먼저 끝남 | "폭주 멈춤" 표시 → 늦은 승인은 거절, 차단 안 함 → 사람이 '사건 종료' → 사실 표 + 메모 |
-| `ends_at_approval` | 승인하는 순간 폭주가 끝남 (멈춘 지 10초 전이라 승인은 됨) | 정상 쿼리(초당 20건)만 막힘 → 복구 확인 ① 실패 → "폭주가 이미 멈춘 것으로 보임, 차단으로 복구로 기록하지 않음" → 운영자 판단 필요 |
-| `unblock_early` | **12-20 실측에서 찾은 경우.** 복구 확인 직후 사람이 차단을 풂 (폭주는 아직 계속) | 4초 뒤 새 사건(#2)으로 다시 탐지 → 사람 승인 대기. 첫 사건의 사실 표·메모는 #1로 그대로 기록 |
-| `memo_bad` | 기본 흐름 + AI 메모에 기록에 없는 숫자(17)가 섞임 | 초안을 버리고 "기록에 없는 숫자 17" 표시, 사실 표만 남김 |
-
----
-
-## 4. 안전 조건과 프로그램의 대응
-
-| 안전 조건 | 프로그램에서 |
-|---|---|
-| 운영 서비스에 장애를 만들지 않음 | 쿼리 발생기의 대상은 실험 DNS 10.10.10.10으로 **파일 안에 고정**. 자기 주소가 실험 서브넷이 아니면 시작하지 않음 |
-| 테스트용 네트워크·IP만 사용 | 차단 대상은 10.10.10.0/24 안만 가능. 관제와 실험 DNS 양쪽에서 각각 검사 |
-| 관리망·관리용 IP 제외 | 보호 목록: 관리망 10.10.1.0/24(VPN·Bastion), server-vpn, 게이트웨이, 실험 DNS, 관제 VM |
-| 장애 주입은 미리 정한 시나리오만 | 화면 버튼은 "장애 발생" 하나. server-ci 역할 VM은 start/stop/status만 받음 |
-| 시간 제한 · 자동 롤백 | 감염 모드 120초(프로그램) + 125초(systemd) 이중 제한. 차단은 nftables 기한으로 스스로 풀림(최대 15분) |
-| 모든 작업 감사 로그 | 관제: SQLite + JSONL. 실험 DNS·감염 역할 VM: 받은 명령을 각자 로그 파일에 기록 |
-| 해결 버튼 ≠ 성공 | 승인 뒤 복구 확인 3가지를 10초 유지해야 "복구 확인됨". 사람이 사건을 끝내면 "복구 확인 안 됨"으로 남김. 폭주가 멈춘 뒤의 승인은 거절 |
-| 외부 인터넷에 공격 트래픽 금지 | 무작위 서브도메인은 항상 `aim.internal` 아래. 실험 BIND는 외부 전달을 비우고 밖으로 찾으러 가지 않음. 시연 전 sg-lab 보내기 규칙을 실험 서브넷 안으로 좁힘 |
-| AI는 명령 실행·무제한 방화벽 권한 없음 | AI 답은 정해진 보기(종류·후보 이름표·차단/지켜보기/없음)만 받음. 주소는 AI에게 보내지도 않음. 차단 명령은 프로그램이 고정 형식으로 만들고, 실험 DNS의 열쇠는 정해진 명령만 실행됨. 인계 메모는 글만 쓰고, 기록에 없는 숫자·주소·명령처럼 보이는 글이 있으면 버림 |
-
----
-
-## 5. VM이 생기면 (설치 순서 요약)
-
-자세한 순서와 확인 결과는 구축 날 이 표 옆에 적어 나갑니다.
-
-| 순서 | VM | 할 일 | 확인 방법 |
-|---|---|---|---|
-| 1 | 실험 DNS | BIND 설치, `lab-dns/named.conf`와 `aim.internal.zone`(운영 목록 복사, ns1만 10.10.10.10) 넣기 | **12-20 완료.** gitea → 10.10.2.12, 없는 도메인 → NXDOMAIN, google.com → REFUSED. 관제 VM에서 묻는 것은 아직 |
-| 2 | 실험 DNS | `lab-dns/dnsguard.nft` 불러오기, `dnsguard-cmd` 설치 | **12-20 완료.** `list`가 빈 목록, 차단·해제·보호 주소 거부 확인. 재부팅하면 차단 목록 표를 다시 불러와야 함 |
-| 3 | 실험 DNS | `named-cpu.conf`로 처리 능력 제한 | 12-20 실측: 제한 없이 초당 2,400건에 named CPU 7~8%, 장애 안 남 → **4%로 제한** (계산상 초당 약 1,300건). 효과는 다음 공격 시험에서 확인 |
-| 4 | server-ci 역할 | `flood.py`, `dnsguard-ci-cmd`, `dnsguard-normal.service` 설치 | **12-20 완료.** 정상 쿼리 켜짐, 실험 DNS `sources 10`에서 .20이 198건(초당 약 20건). 허용 안 된 명령 거부. 폭주는 아직 안 켜 봄 |
-| 5 | 두 VM | `lab-dns/sshd-dnsguard.conf` 반영, 관제 VM 공개 열쇠를 정해진 명령 줄로 등록 | **12-20 완료.** 허용 안 된 명령 거부, 열쇠 바꿔 쓰기 거부 |
-| 6 | 관제 VM | 열쇠 2개를 `/etc/dnsguard/keys/`에 만들고(권한 600), 두 VM의 호스트 열쇠를 known_hosts에 등록 | **12-20 완료.** `list`·`status` 확인. `start`는 공격 시험 때 |
-| 7 | 관제 VM | `sudo python3 -m control.main` | **12-20 일부 완료** (`--no-ai --no-inject`): 실제 숫자 표시, 베이스라인 22.8건/초, 정상 조회 확인 6/6·0.6ms, 출발지 .20 88%·.30 12%. 화면 시계가 1970년 기준 초로 나오던 것을 "켠 뒤 몇 초"로 고침. 장애 발생 → 승인 → 복구 확인은 공격 시험 때 |
-| 8 | 콘솔 | 시연 전 sg-lab 보내기 규칙을 10.10.10.0/24로 좁힘 | 실험 VM에서 인터넷 접속이 안 됨 |
-
-- 관제 VM에는 바로가기 `/usr/local/bin/dnsguard`를 둡니다(12-20). 내용은 `cd /home/rocky/dns-guard && exec sudo python3 -m control.main "$@"` 두 줄이고, `dnsguard --no-ai`처럼 씁니다. SSH 창이 끊기면 같이 꺼집니다.
-- 열쇠와 비밀번호는 저장소에 올리지 않습니다. 공개 열쇠도 VM에서 직접 등록합니다.
-- 쿼리 기록(querylog)을 켜면 BIND가 조금 더 바빠집니다. 처리 능력 제한 값은 쿼리 기록을 켠 상태에서 맞춥니다.
-
----
-
-## 6. 남은 일
-
-| 할 일 | 언제 |
-|---|---|
-| SSH 연결 재사용(ControlMaster)이 실제로 연결을 아끼는지 확인. BIND 통계·쿼리 기록·nft 출력은 1장에서 확인됨, SSH는 5번 실행 동안 오류만 없었음 | 리허설 |
-| AI 모델 시험 10문제 + 인계 메모 시험 (llm-choice 5장) | Ollama 설치 뒤 (12-20 설치됨: qwen3 1.7b·4b) |
-| 실행 기록(JSONL)을 시안 화면(`demo-intrusion.html`)에서 재생 | 실험 기록이 생긴 뒤 |
-| 기준값 조정 (처리 능력, 탐지 기준, 발생 속도) | 리허설 |
-
-## DNS 장애 시나리오 시연
-
-DNS 장애 탐지 및 모니터링 대시보드의 동작 화면입니다.
+Primary DNS가 응답하지 않을 때 Secondary DNS가 이어받는 모습입니다. 화면과 발표 방법은 [ha-demo.md](docs/dns-security/ha-demo.md)에 있습니다. 12-24 새벽에 녹화한 것이라 버튼 이름(장애 생성 → 지금은 장애 발생) 등 일부 문구가 지금 화면과 다릅니다.
 
 ![DNS 장애 시나리오 시연](docs/dns-security/images/dns-demo.gif)
+
+### 남은 한계
+
+**아직 한 대인 것:** server-ci, server-monitor, Keycloak, Envoy Pod(12-19 확인 기준).
+
+**VPN Secondary의 한계:** VPN Secondary가 일하는 동안에는 관리자 페이지가 열리지 않습니다. 공개 입구가 VPN Primary의 주소(`10.10.1.77`)만 허용하기 때문입니다([vpn-ha.md](docs/vpn-ha.md) 6장).
+
+## 3. 자주 하는 일
+
+server-dns의 `~/aim-vpn-ansible`에서 **sudo 없이** 실행합니다. 먼저 `--check --diff`를 붙여 바뀔 내용을 보고, 맞으면 빼고 실행합니다.
+
+```bash
+cd ~/aim-vpn-ansible && git pull --ff-only
+ansible-playbook -i ansible/inventory-all.ini ansible/<플레이북>.yml --check --diff
+```
+
+| 하려는 일 | 고칠 파일 | 실행할 플레이북 |
+|---|---|---|
+| 내부 이름 추가·삭제 | `ansible/group_vars/dns.yml` | `dns.yml` (**`--limit` 없이.** 두 DNS에 함께 들어감) |
+| VPN 팀원 추가·삭제 | `ansible/group_vars/vpn.yml` | `site.yml` → **이어서 `vpn-ha.yml`** (빼먹으면 Secondary에 반영되지 않음) |
+| 내부 도구 주소 추가 | `nginx/aim-internal.conf` | `proxy.yml` |
+| 관리자 경로 제한 변경 | `server-lb/aim-admin-guard.conf` | `lb.yml` (두 대 모두) |
+| VPN 이중화 상태 확인 | - | `vpn-ha.yml --tags verify` |
+| 관제 다시 배포 | `poc/dns-guard/control/` | `monitor.yml` (**그냥 실행하면 [장애 발생] 시연 기능이 꺼집니다.** 켜 두려면 `-e outage_demo=true`) |
+
+자세한 사용법은 [ansible/README.md](ansible/README.md)에 있습니다. 보안 그룹, 플로팅 IP, DuckDNS는 Ansible이 아니라 콘솔에서 바꾸고 [security-groups.md](docs/security-groups.md)에 적습니다.
+
+## 4. 문서 안내
+
+### 처음 보는 사람
+
+| 문서 | 내용 |
+|---|---|
+| [onboarding.md](docs/onboarding.md) | VPN 설치와 내부 도구 접속 (팀원용) |
+| [network-flow.md](docs/network-flow.md) | 요청이 어디를 거쳐 가는지 (인터넷, VPN, 쿠버네티스) |
+| [network-faq.md](docs/network-faq.md) | 왜 이렇게 만들었는지 (질문과 답) |
+
+### 장애가 났을 때
+
+| 상황 | 문서 |
+|---|---|
+| 이름이 안 열림 (`gitea.aim.internal` 등) | [dns-down.md](docs/dns-down.md) |
+| VPN이 안 붙음 | [onboarding.md](docs/onboarding.md)의 "안 될 때", [vpn-ha.md](docs/vpn-ha.md) 3장 |
+| 사이트가 안 열림 | [lb-ha.md](docs/lb-ha.md), [network-flow.md](docs/network-flow.md) 7장 |
+
+### 분야별
+
+| 분야 | 문서 |
+|---|---|
+| 이중화 | [lb-ha.md](docs/lb-ha.md) · [vpn-ha.md](docs/vpn-ha.md) · [dns-ha.md](docs/dns-ha.md) |
+| DNS | [k8s-coredns.md](docs/k8s-coredns.md) (파드) · [dns-client.md](docs/dns-client.md) (서버) |
+| DNS 시연과 관제 | [ha-demo.md](docs/dns-security/ha-demo.md) (화면, 발표, 시험 결과) · [dns-security/](docs/dns-security/README.md) (설계 기록) · [dns-guard](poc/dns-guard/README.md) (관제 프로그램) |
+| 관리자 페이지 | [admin-access.md](docs/admin-access.md) · [activity-log-flow.md](docs/activity-log-flow.md) · [data-retention.md](docs/data-retention.md) · [signup-mail.md](docs/signup-mail.md) |
+| 로그인 (Keycloak) | [keycloak.md](docs/keycloak.md) (주소) · [keycloak-ops.md](docs/keycloak-ops.md) (운영) · [keycloak-db.md](docs/keycloak-db.md) (DB) |
+| 내부 도구 | [internal-proxy.md](docs/internal-proxy.md) · [server-ci-binding.md](docs/server-ci-binding.md) · [mlflow-internal.md](docs/mlflow-internal.md) · [grafana-embed.md](docs/grafana-embed.md) · [dashboard-sync.md](docs/dashboard-sync.md) |
+| 접속과 권한 | [security-groups.md](docs/security-groups.md) · [ansible-keys.md](docs/ansible-keys.md) · [deploy-key.md](docs/deploy-key.md) · [db-readonly.md](docs/db-readonly.md) |
+| 기록 | [todo.md](docs/todo.md) · [validation.md](docs/validation.md) · 작업 기록 [12-19](docs/worklog-1219.md) [12-20](docs/worklog-1220.md) [12-21](docs/worklog-1221.md) [12-22](docs/worklog-1222.md) [12-23](docs/worklog-1223.md) |
+
+작업 기록, `validation.md`, `dns-security/`의 설계 기록은 **그날의 기록**이라 나중에 바뀐 내용을 반영하지 않습니다. 지금 상태는 위의 분야별 문서를 봅니다.
+
+## 5. 폴더
+
+| 폴더 | 내용 |
+|---|---|
+| `ansible/` | 플레이북, 변수, 설정 틀 |
+| `nginx/`, `server-lb/` | server-ci와 공개 입구의 Nginx 설정 원본 |
+| `k8s/` | 이 저장소에서 넣은 쿠버네티스 리소스 |
+| `poc/dns-guard/` | DNS 관제 프로그램 |
+| `scripts/` | Ansible 이전에 쓰던 WireGuard 셸 스크립트 |
+| `docs/` | 문서 |
+
+## 6. 지킬 것
+
+- 비밀번호, 개인 키, WireGuard 설정 파일은 올리지 않습니다. `.gitignore`가 `*.conf`, `*.key`, `*.pub`를 막습니다. Nginx 설정처럼 꼭 필요한 `.conf`만 `git add -f`로 넣습니다.
+- 서버에서 설정 파일을 직접 고치지 않습니다. 다음 실행 때 저장소 내용으로 덮어써집니다.
+- 구성을 바꾸면 해당 문서도 같은 커밋에서 고칩니다. 같은 내용을 두 문서에 적지 않고 링크로 잇습니다.

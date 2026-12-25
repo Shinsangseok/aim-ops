@@ -29,6 +29,18 @@
 | V23 | Ansible 제어 노드(server-dns) → server-ci Nginx | (server-dns) `ansible -i ansible/inventory-all.ini all -m ping`, `ansible-playbook -i ansible/inventory-all.ini ansible/proxy.yml --check --diff` 후 실제 실행 | 3대 `pong`, `changed=0` (서버 파일 = 저장소) | ✅ server-vpn·server-dns·server-ci `pong`, proxy.yml `--check`·실제 실행 모두 `changed=0`, `failed=0`. 실행 전 server-ci 백업 `/root/aim-internal.conf.bak-20261216` | 2026-12-16 |
 | V24 | 제어 노드에서 기존 플레이북 미리보기 | (server-dns) `ansible-playbook -i ansible/inventory-all.ini ansible/site.yml --check --diff` / `... ansible/dns.yml --check --diff` | 둘 다 `changed=0` (서버별 로컬 실행과 같은 결과) | ✅ site.yml `changed=0` / dns.yml `ok=6 changed=0 failed=0 skipped=1`(firewalld 없음) | 2026-12-16 |
 
+## 이중화 시험 (12-21 이후)
+
+V24 다음의 이중화 시험은 각 문서에 시각과 함께 기록했다. 여기에는 결과만 모은다.
+
+| 대상 | 시험 | 결과 | 날짜 | 기록 |
+|---|---|---|---|---|
+| 공개 입구 | server-lb-b의 Keepalived를 멈춰 대표 주소 이동 | ✅ 이동 약 1초, HTTPS 정상 응답까지 약 4초, 시간 초과 1건 | 2026-12-21 | [lb-ha.md](lb-ha.md) 3장 |
+| VPN | server-vpn의 Keepalived를 60초 멈춤 | ✅ 대표 주소 이동 1초, PC 재연결 15초, 14초 뒤 원래 서버로 복귀 | 2026-12-22 | [vpn-ha.md](vpn-ha.md) 7장 |
+| 내부 DNS | Primary가 15초(처음에는 30초) 동안 답하지 않게 함 | ✅ 두 DNS를 쓰는 곳의 조회 실패 0초 (약 2초 간격 측정) | 2026-12-22~25 | [dns-security/ha-demo.md](dns-security/ha-demo.md) 7장 |
+| 내부 DNS | Primary, Secondary의 전원을 한 대씩 끔 | ✅ 나머지 한 대가 답함 | 2026-12-22~23 | 같음 |
+| 내부 DNS | 두 대를 모두 끔 | 약 1분 51초 내부 이름 조회 중단, 팀 사이트는 계속 열림 | 2026-12-23 | 같음 |
+
 ## 메모
 - 제어 노드 키 등록 시 `authorized_keys`에 `ssh-ed25519` 접두어가 빠져 접속이 거부됐다. 공개 키는 `ssh-ed25519 AAAA... ansible@server-dns` 한 줄 전체를 넣는다 (server-ci·server-vpn은 `sed`로 고침, 백업 `~/.ssh/authorized_keys.bak-20261216`).
 - 이미지에 firewalld가 없어 방화벽 단계는 건너뜀. 접근 통제는 보안 그룹(sg-vpn)이 담당하고, NAT는 wg0의 PostUp(nftables)으로 적용됨 (`sudo nft list table ip wgnat`로 확인).

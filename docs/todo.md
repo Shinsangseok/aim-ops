@@ -1,6 +1,8 @@
 # 작업 현황 / TODO
 
 > 저장소 이름: `aim-ops` (12-19까지 `aim-vpn`). VPN만이 아니라 인프라·운영 전체 기록이라 이름 변경.
+>
+> 이중화는 모두 적용이 끝났다: 공개 입구 [lb-ha.md](lb-ha.md), 내부 DNS [dns-ha.md](dns-ha.md), VPN [vpn-ha.md](vpn-ha.md). 끝난 항목의 주소와 명령은 **그날의 기록**이라 지금과 다를 수 있다.
 
 ## 완료 (2026-12-14)
 - [x] server-vpn 생성 (Rocky 9, Service-public, FIP), sg-vpn (UDP 51820 전체, TCP 22 Bastion 사설 IP만)
@@ -56,9 +58,10 @@
 - 주소 `https://aimw.duckdns.org/admin`, VPN + `aim-admin`만. 절차 `docs/admin-access.md`
 - [x] 사전 확인: 공개 출발지 공인 IP, VPN 출발지 10.10.1.77
 - [x] A. server-lb `/admin`, `/api/admin/` 차단 (10.10.1.77만, `ansible/lb.yml`). 준비: 키 등록, sg-lb 22 ← 10.10.2.16/32 (12-17 완료)
-- [x] B. server-dns `aimw.duckdns.org` → 10.10.1.52 (`dns.yml`)
+- [x] B. server-dns `aimw.duckdns.org` → 10.10.1.52 (`dns.yml`). 12-21에 대표 주소 10.10.1.200으로 변경
 - [x] C. 프론트 PR #5에 1217b 반영 후 병합
 - [x] D. 이전 방식(admin.aim.internal, `admin-vpn-route`) 정리 (12-17 완료)
+- [ ] 저장소에 남은 옛 파일 정리: `k8s/admin-vpn-route.yaml`(12-17에 내린 라우트), `k8s/keycloak-route.yaml`(원본은 aim-deploy)
 - [x] Keycloak 때 백엔드 `/api/admin/` `aim-admin` 검사 (12-18 백엔드 병합)
 
 ## Keycloak (2026-12-17)
@@ -121,8 +124,8 @@
 - [x] server-dns VM 생성 (App-private, sg-dns: 53 ← sg-vpn·10.10.3.0/24·10.10.2.0/24, 22 ← sg-bastion)
 - [x] BIND9 플레이북 작성·테스트 (`ansible/dns.yml`)
 - [x] 서버 키 교체 여부 결정: 교체하지 않음 (12-15)
-- [ ] 팀원 피어 발급 시 새 설정 파일(DNS 포함) 전달. 이미 받은 사람은 `DNS = 10.10.2.16` 한 줄 추가
-- [x] 키 백업: `/etc/wireguard` gpg 암호화 파일을 관리자 PC에 보관 (`wg-backup-20261215.tgz.gpg`, 암호로 열리는지 확인, 서버 사본 삭제). 절차 README "키 백업"
+- [x] 팀원 피어 발급 시 새 설정 파일(DNS 포함) 전달. 12-22부터 두 DNS 주소가 들어감 (`docs/onboarding.md`)
+- [x] 키 백업: `/etc/wireguard` gpg 암호화 파일을 관리자 PC에 보관 (`wg-backup-20261215.tgz.gpg`, 암호로 열리는지 확인, 서버 사본 삭제). 절차 `ansible/README.md` "키 백업"
 - [ ] 피어 추가·삭제 후마다 키 백업 다시 만들기
 - [x] 팀원 4명 VPN 발급 (12-15): minseok `.3`, jiin `.4`, jeonghoon `.5`, sungil `.6`. 설정 파일 1:1 전달, 키 백업 갱신(`wg-backup-20261215b`, 피어 5명)
 - [x] 팀원별 접속 확인: 팀원 전원 VPN 설치·Gitea 접속 완료 (12-15)
@@ -142,9 +145,9 @@
 
 ## 운영 메모
 - 학원 규칙: 18시 이후 VM 정지. server-vpn은 `wg-quick@wg0` enabled 상태라 시작만 하면 VPN 자동 복구
-- 12-22부터 VPN 서버는 두 대: 아침에 server-vpn-b도 함께 켠다. 두 서버 모두 WireGuard와 Keepalived가 켜질 때 자동으로 시작한다. 켠 뒤 확인은 server-dns에서 `ansible/vpn-ha.yml`의 확인 단계(`--tags verify`)
+- 아침에 켤 때 **Secondary도 함께 켠다**: server-lb-b, server-vpn-b, server-dns-b, 그리고 server-monitor. 필요한 프로그램은 켜질 때 자동으로 시작한다. 켠 뒤 VPN은 `ansible/vpn-ha.yml --tags verify`, DNS는 `docs/dns-ha.md` 5장으로 확인한다
 - 관리 접속: VPN 연결 → `ssh rocky@10.10.1.77` (공인 IP가 바뀌어도 SG 수정 불필요)
-- private VM(server-ci `10.10.2.12`, server-dns `10.10.2.16`)은 Bastion 경유. Windows는 `-J` 대신 ProxyCommand:
+- private VM(server-ci `10.10.2.12`, server-dns `10.10.2.16`, server-dns-b `10.10.2.81`, server-monitor `10.10.2.60`)은 VPN을 켜면 바로 접속된다. VPN이 안 될 때는 Bastion 경유. Windows는 `-J` 대신 ProxyCommand:
   `ssh -i <키> -o ProxyCommand="ssh -i <키> -W %h:%p rocky@<Bastion FIP>" rocky@10.10.2.12`
   (키는 전체 경로로 지정. 상대 경로면 PowerShell 시작 폴더 `C:\Windows\System32`에서 찾다가 실패)
 
@@ -154,6 +157,7 @@
 - [x] C. 프론트 nginx `/grafana/`, `/grafana-admin` (aim-deploy)
 - [x] D. Grafana Helm rev6 (`root_url`, `allow_embedding`, `auto_login`, Recreate·PVC 값 기록)
 - [x] E. 관리자 메뉴 "모니터링" (jenkins-38), SonarQube 정규식 수정
+- [x] 관제 페이지로 이동 (12-24): `https://aimw.duckdns.org/monitor.html`, 관리자 메뉴에서는 제거 (`docs/grafana-embed.md`)
 - [x] server-ci `grafana.aim.internal` 301, `/api/` 직접 (`proxy.yml`)
 - [x] DB 조회 전용 접속(DBeaver, 터널) `docs/db-readonly.md`
 
@@ -169,29 +173,31 @@
 - [ ] XFF·백엔드·Keycloak 기록 IP를 B Active 상태에서 확인
 - [ ] (나중) Keepalived 설정·TLS 인증서도 Ansible로
 
-## 내부 DNS 이중화 (2026-12-21 보류) [추가]
-- 결정: 지금은 안 함. 내부 DNS는 VPN 사용자의 내부 도구 이름만 담당(서비스 사용자는 duckdns), `dns.yml` 한 번이면 몇 분 안에 복구 → 공개 입구(server-lb) 먼저. 근거·후속 질문 답 `docs/lb-ha.md` 7번, `docs/network-faq.md`
-- 내부 쪽 가용성의 한계는 server-vpn(10.10.1.77) 한 대 → 다음 단계는 VPN 이중화 (12-22 완료)
-- [ ] (나중, 약 1시간) server-vpn에 두 번째 BIND, `dns.yml`로 server-dns·server-vpn 두 곳 배포 (새 VM 없음)
-- [x] 클라이언트 설정 `DNS = 10.10.2.16, 10.10.2.81`로 고치기 (12-22 팀원 PC 적용 완료. 12-22 변경: 예비 DNS는 server-vpn 안이 아니라 새 VM server-dns-b. 각자 한 줄, `docs/onboarding.md`. 서버 WireGuard 설정은 그대로)
-- [x] 파드(CoreDNS)에 예비 DNS 추가, 순서대로 (12-22 적용 완료, 반영 로그와 조회 확인. `docs/k8s-coredns.md`)
-- [ ] 두 대가 되면 zone serial이 늘 커지도록 `dns.yml` 수정 (12-21에 serial이 작아진 적 있음)
-- [x] 서버 VM의 이름 조회를 우리 DNS로 연결: 우리가 맡은 서버 네 대 (12-22 적용. server-monitor, server-vpn, server-dns-b, server-dns. `docs/dns-client.md`)
-- [ ] 위 네 대가 다음 날 서버를 켠 뒤에도 유지되는지 확인 (12-23 아침)
-- [ ] 서버 VM의 이름 조회를 우리 DNS로 연결: server-ci, 쿠버네티스 노드, server-lb (담당자 합의 뒤. server-lb는 `sg-dns`에 53번 허용 추가도 필요)
-- [x] VPN 이중화 (12-22 적용, 운영 전환 시험 통과. 아래 "VPN 이중화" 절)
+## 내부 DNS 이중화 (2026-12-21~22, BIND 두 대)
+- 구성: Primary server-dns(10.10.2.16, kr-pub-a) + Secondary server-dns-b(10.10.2.81, kr-pub-b). 구성·운영 `docs/dns-ha.md`, 시연·시험 결과 `docs/dns-security/ha-demo.md`
+- [x] 12-21 낮에는 공개 입구를 먼저 하려고 미뤘다가, 밤에 새 VM server-dns-b로 시작 (이유 `docs/dns-ha.md` 6장). server-vpn 안에 두 번째 BIND를 두는 안은 쓰지 않음
+- [x] 팀원 PC의 `DNS = 10.10.2.16, 10.10.2.81` (12-22)
+- [x] 파드(CoreDNS)에 Secondary 추가, 순서대로 (12-22, `docs/k8s-coredns.md`)
+- [x] 서버 네 대의 이름 조회를 우리 DNS로 연결 (12-22. server-monitor, server-vpn, server-dns-b, server-dns. `docs/dns-client.md`)
+- [x] 두 서버의 이름 목록 번호를 `dns.yml`이 끝날 때 자동 비교 (12-21). 서로 복사하지 않으므로 번호가 늘 커지게 할 필요는 없음
+- [x] Primary 응답 중단, 한 대씩 전원 끄기, 두 대 모두 끄기 시험 (12-22~23)
+- [ ] 위 네 대가 다음 날 서버를 켠 뒤에도 유지되는지 확인 (결과 기록이 없음)
+- [ ] server-vpn-b의 이름 조회를 우리 DNS로 연결 (`[dnsclient]`에 추가)
+- [ ] server-ci, 쿠버네티스 노드, server-lb 연결 (담당자 합의 뒤. server-lb는 `sg-dns`에 53번 허용 추가도 필요)
+- [ ] Secondary의 통계(TCP 8053)를 관제가 읽지 못하는 원인 확인
+- [ ] `demo.aim.internal` 버튼에 로그인 붙이기 (지금은 VPN 사용자 누구나 운영 Primary DNS를 15초 멈출 수 있음)
+- [ ] 발표가 끝나면 [장애 발생] 기능 끄기 (`docs/dns-security/ha-demo.md` 8장)
 
 ## VPN 이중화 (2026-12-22, WireGuard + Keepalived)
-- 구성: 주 server-vpn(10.10.1.77, kr-pub-a) + 예비 server-vpn-b(10.10.1.101, kr-pub-b) + 대표 주소 10.10.1.201과 그 플로팅 IP. 설계·결과 `docs/vpn-ha.md`, 콘솔 작업과 원리 `docs/vpn-ha-console.md`
-- [x] 콘솔: 예비 VM, 가상 IP `vip-vpn`, 두 서버의 추가 허용 주소, 플로팅 IP 두 개, `sg-vpn`에 `임의 ← sg-vpn` (주 서버 작업 때 팀 VPN 약 3분 끊김)
-- [x] `ansible/vpn-ha.yml` 적용: 두 서버에 Keepalived, 예비 서버에 주 서버와 같은 WireGuard 설정. 확인 단계 통과
-- [x] 운영 전환 시험 (18:45): 예비가 1초 만에 대표 주소를 받음, PC는 15초 뒤 설정을 바꾸지 않고 다시 붙음, 주 서버는 다시 켜진 지 14초 뒤 되찾음
+- 구성: Primary server-vpn(10.10.1.77, kr-pub-a) + Secondary server-vpn-b(10.10.1.101, kr-pub-b) + 대표 주소 10.10.1.201과 그 플로팅 IP. 설계·결과, 콘솔 작업과 원리 `docs/vpn-ha.md`
+- [x] 콘솔: Secondary VM, 가상 IP `vip-vpn`, 두 서버의 추가 허용 주소, 플로팅 IP 두 개, `sg-vpn`에 `임의 ← sg-vpn` (Primary 작업 때 팀 VPN 약 3분 끊김)
+- [x] `ansible/vpn-ha.yml` 적용: 두 서버에 Keepalived, Secondary에 Primary와 같은 WireGuard 설정. 확인 단계 통과
+- [x] 운영 전환 시험 (18:45): Secondary가 1초 만에 대표 주소를 받음, PC는 15초 뒤 설정을 바꾸지 않고 다시 붙음, Primary는 다시 켜진 지 14초 뒤 되찾음
 - [x] DuckDNS `vpn-aimw` → 대표 주소의 플로팅 IP (12-22 저녁, 이름 조회로 확인)
 - [ ] 팀원 전원이 WireGuard를 한 번 껐다 켰는지 확인 (그래야 대표 주소로 붙는다. 안내 `docs/onboarding.md`)
-- [ ] 다음 날 서버를 켠 뒤에도 대표 주소가 한 대에만 있는지 확인 (12-23 아침, `--tags verify`)
-- [ ] server-lb 관리자 차단에 예비 VPN 주소 한 줄 추가 (담당자 합의 뒤. 그 전에는 예비가 일하는 동안 관리자 화면이 열리지 않음)
-- [ ] server-vpn-b의 이름 조회를 우리 DNS로 연결 (`[dnsclient]`에 추가)
-- [ ] 화면 구성도에 VPN 예비 서버 추가 (대시보드 저장소)
+- [ ] 다음 날 서버를 켠 뒤에도 대표 주소가 한 대에만 있는지 확인 (`--tags verify`. 결과 기록이 없음)
+- [ ] server-lb 관리자 차단에 VPN Secondary 주소(10.10.1.101) 한 줄 추가 (담당자 합의 뒤. 그 전에는 Secondary가 일하는 동안 관리자 페이지가 열리지 않음)
+- [x] 팀 사이트 구성도에 VPN Secondary 추가 (12-23). 대시보드 저장소(`aim-dashboard`) 쪽은 확인하지 않음
 - [ ] (개선) 전환 때 PC가 끊기는 15초 줄이기: 넘겨받은 서버가 PC에게 먼저 연결을 거는 방식 검토
 
 ## 관리자 기능 (2026-12-18 ~ 12-19)
@@ -207,7 +213,7 @@
 - [x] 회원 상태 "활성" 라벨, 관리자 전원 가입 알림 메일 테스트 (12-21 운영 확인)
 - 하루 요약: `docs/worklog-1219.md`, `docs/worklog-1220.md`, `docs/worklog-1221.md`
 
-## 남은 일 (12-20 기준)
+## 그 밖의 남은 일 (12-20 기준. 이중화 관련은 위의 각 절)
 | 우선 | 할 일 | 비고 |
 |---|---|---|
 | 정리 | 테스트 계정 정리 (`testadmin1`, 메일 테스트 계정 `+test` 등) | Keycloak 콘솔(VPN) |

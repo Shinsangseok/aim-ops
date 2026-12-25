@@ -1,6 +1,8 @@
-# 관리자 페이지 모니터링 (Grafana iframe, 2026-12-18 완료)
+# 모니터링 화면 (Grafana iframe, 2026-12-18 완료)
 
-관리자 페이지 `https://aimw.duckdns.org/admin/monitoring`에서 Grafana 대시보드 두 개(추론 모니터링 `aim-inference`, 배포 흐름 `aim-nhn-cicd-flow`)를 탭으로 본다.
+> **12-24 변경:** 모니터링을 관리자 페이지에서 관제 페이지로 옮겼다. 지금 주소는 `https://aimw.duckdns.org/monitor.html`이고, 관리자 메뉴의 "모니터링"은 없앴다. 화면은 누구나 열 수 있지만 Grafana 내용은 전과 같이 **VPN + 관리자 로그인**일 때만 나온다. 아래의 `/grafana/` 연결 방식은 그대로다.
+
+화면 안에서 Grafana 대시보드 두 개(추론 모니터링 `aim-inference`, 배포 흐름 `aim-nhn-cicd-flow`)를 탭으로 본다.
 
 ```
 브라우저(VPN) → server-lb(/grafana는 VPN만) → Envoy → 프론트 nginx /grafana/ → monitoring-grafana:80
@@ -32,7 +34,7 @@
 | B | Keycloak `aim-grafana` 클라이언트 | Redirect URI `https://aimw.duckdns.org/grafana/login/generic_oauth`, Web origin 추가 (기존 값 유지) |
 | C | aim-deploy `config/default.conf` | 프론트 nginx `/grafana/` → Grafana (접두어 떼고 전달), `/grafana-admin` 302. 적용 후 `rollout restart deploy frontend` |
 | D | Helm `monitoring` (`monitoring/grafana-sso-values.yaml`) | `root_url https://aimw.duckdns.org/grafana/`, `allow_embedding`, `auto_login` → rev6 |
-| E | 프론트(vanilla-3tier-arch) | 관리자 메뉴 "모니터링", uid 고정 `src/admin/grafanaConfig.js` (jenkins-38) |
+| E | 프론트(vanilla-3tier-arch) | 관리자 메뉴 "모니터링"(12-24에 `/monitor.html`로 옮김), uid 고정 `src/admin/grafanaConfig.js` (jenkins-38) |
 | - | server-ci `nginx/aim-internal.conf` (`proxy.yml`) | `grafana.aim.internal` 301, `/api/` 직접 (D 뒤에 적용) |
 
 ## 겪은 문제

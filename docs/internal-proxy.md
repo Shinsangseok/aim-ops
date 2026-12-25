@@ -1,4 +1,8 @@
-# 포트 없는 내부 주소 (리버스 프록시) 결정
+# 포트 없는 내부 주소 (server-ci Nginx)
+
+> **지금 상태 (12-25):** 이름 7개(gitea, jenkins, zot, sonar, grafana, argocd, mlflow)가 모두 server-ci의 Nginx(`10.10.2.12:80`)로 들어온다. 이름은 내부 DNS 두 대가 같은 답을 준다([dns-ha.md](dns-ha.md)).
+> Grafana는 12-18에 정식 입구 `https://aimw.duckdns.org/grafana/`로 옮겼다([grafana-embed.md](grafana-embed.md)). MLflow는 12-21에 추가했다([mlflow-internal.md](mlflow-internal.md)).
+> 설정을 바꿀 때는 서버에서 고치지 않고 `nginx/aim-internal.conf`를 고쳐 `proxy.yml`을 실행한다([ansible/README.md](../ansible/README.md)). 아래는 12-15~16의 결정과 적용 기록이다.
 
 > 2026-12-15 결정. **1단계 적용 완료(17:50): Gitea·Jenkins·Zot·SonarQube. Grafana는 테스트 경로로 연결(19:15, k8s 담당자 허락). Argo CD도 12-16 테스트 경로로 연결(k8s 담당자 허락, Argo 설정 변경 없음).** 강사님 요청: 도구 주소에서 포트 번호를 없앤다 (`http://gitea.aim.internal`처럼).
 
@@ -195,9 +199,9 @@ Gitea 실시간 알림(`/-/ws`)은 WebSocket이다. 처음 gitea 블록에 `Upgr
 - [ ] Jenkins 관리 → System → Jenkins URL `http://jenkins.aim.internal/` (Jenkins 담당자)
 - [ ] SonarQube 관리 → 일반 → Server base URL `http://sonar.aim.internal`
 - [x] Grafana 테스트 연결 (아래 "Grafana 테스트 연결")
-- [ ] Grafana 정식 입구 결정 (k8s 담당자): 테스트 NodePort 유지 / 내부 전용 Envoy Gateway로 이전 / 되돌리기
+- [x] Grafana 정식 입구 (12-18): `https://aimw.duckdns.org/grafana/` (VPN 전용)
 - [x] Argo CD 테스트 연결 (12-16, 위 "Argo CD 테스트 연결", V22)
-- [ ] Argo CD 정식 입구 결정 (k8s 담당자): Grafana와 함께 내부 전용 Envoy Gateway로 옮길지 결정
+- [ ] Argo CD 정식 입구 결정 (k8s 담당자): 지금처럼 NodePort로 둘지, Grafana처럼 옮길지 ([network-flow.md](network-flow.md) 6장)
 - [ ] (보류) Zot 레지스트리 주소를 이름으로: 이름 입구에서 push 허용 + Jenkinsfile `REGISTRY` + `aim-deploy` 매니페스트 이미지 주소 + 노드 containerd를 **같은 날 함께** 바꿔야 함 (매니페스트만 옛 주소면 배포 태그 갱신이 조용히 멈춤). 담당자 일정 맞춰 진행
 - [ ] k8s에서 이름(80번)으로 쓰려면 sg-ci `TCP 80 ← 10.10.3.0/24`
 - [x] nginx 설정을 Ansible로 관리 (12-16): 원본 저장소 `nginx/aim-internal.conf`, server-dns(제어 노드)에서 `ansible-playbook -i ansible/inventory-all.ini ansible/proxy.yml` → 서버 파일과 같아 `changed=0` (V23). 실행 전 백업 `/root/aim-internal.conf.bak-20261216`. **이제 server-ci에서 파일을 직접 고치지 않는다**
@@ -262,82 +266,6 @@ Gitea 실시간 알림(`/-/ws`)은 WebSocket이다. 처음 gitea 블록에 `Upgr
 | VPN에서 6개 확인, 문서 | 30분 |
 | **합계** | **약 2.5~3시간** (server-ci 4개만: 1~1.5시간) |
 
-## 관리자 페이지 연결 (2026-12-17, VPN 전용)
+## 관리자 페이지 연결 (12-17, 대체됨)
 
-> **대체됨 (12-17)**: 주소를 공개와 같은 `aimw.duckdns.org/admin`으로 쓰기로 해서 `docs/admin-access.md` 방식으로 바꾼다. 아래는 기록용, 정리 절차도 그 문서에 있다.
-
-결정: 관리자 페이지(`/admin`)는 VPN에서만 연다. 공개 주소 `https://aimw.duckdns.org/admin`은 프론트 `nginx.conf`가 404로 막고(vanilla-3tier-arch 31402d4), VPN 주소 `http://admin.aim.internal/admin`만 연다. 새 NodePort 대신 **기존 Envoy Gateway 입구**를 쓴다.
-
-```
-PC(VPN) → admin.aim.internal → server-ci Nginx :80 (Host 고정 admin.aim.internal)
-        → worker 4대 :31302 (envoy-cnc-wearpoint-cnc-wearpoint-gateway, HTTP) → HTTPRoute admin-vpn-route → 프론트
-```
-
-### 왜 VPN 전용인가
-
-권한(`aim-admin`) 검사는 어느 방식이든 필수다. VPN은 그 앞에 한 겹 더 두는 것이다.
-
-| 방식 | 막는 것 | 남는 위험 |
-|---|---|---|
-| 공개 + TLS | 도청 | TLS는 암호화일 뿐 접근 제한이 아님. 누구나 화면·API에 닿음 |
-| 공개 + 권한만 | 비관리자 | 권한 검사 실수 하나, 관리자 계정 탈취 시 바로 뚫림 |
-| 공개 + IP 허용 | 허용 IP 밖 | 관리자 IP가 바뀌면 관리 부담, 공인 IP 노출 |
-| **VPN + 권한 (채택)** | VPN 밖 전부 + 비관리자 | 위 실수가 있어도 VPN 밖에서는 닿지 않음 |
-
-관리자 기능(가입 승인, 권한 회수)은 영향이 커서 VPN + 권한으로 한다. Grafana·Argo CD 등 다른 관리 도구도 같은 기준(VPN 전용)이다.
-
-### 바꿀 것 (되돌릴 때 이 4개)
-
-| 위치 | 변경 | 되돌리기 |
-|---|---|---|
-| k8s | HTTPRoute `admin-vpn-route` **추가** (`k8s/admin-vpn-route.yaml`, hostnames `admin.aim.internal`). 기존 Gateway·Route 변경 없음 | `kubectl -n cnc-wearpoint delete httproute admin-vpn-route` |
-| 보안 그룹 | `sg-k8s-worker`: `TCP 31302 ← sg-ci` (이미 있으면 생략) | 콘솔에서 해당 규칙 삭제 |
-| server-ci Nginx | `aim-internal.conf`에 `upstream k8s_envoy_admin` + `admin.aim.internal` 블록 | 두 블록 삭제 → `proxy.yml` 실행 |
-| DNS | `group_vars/dns.yml`에 `admin` | 줄 삭제 → `dns.yml` 실행 |
-
-k8s 변경은 **k8s 담당자 허락 후**.
-
-### 공개 쪽으로 새지 않게 (필수 확인)
-12-17 확인: server-lb(10.10.1.52)는 기본 80/443 블록이 `return 444`(443은 `ssl_reject_handshake on`), `aimw.duckdns.org` 443 블록도 `if ($host != aimw.duckdns.org) { return 444; }`. 공개 요청은 Envoy **443(30336)** listener로만 가고 Host는 항상 `aimw.duckdns.org`다. 우리 라우트는 `sectionName: http`(80, 31302)에만 붙으므로 공개 경로와 분리된다. **server-lb 수정 불필요.**
-```bash
-# server-lb: 현재 설정 보기
-sudo nginx -T 2>/dev/null | grep -n -E "server_name|proxy_pass|proxy_set_header Host|listen"
-# PC(인터넷): 404여야 정상 (200이면 server-lb 수정 필요)
-curl.exe -s -o NUL -w "%{http_code}`n" -H "Host: admin.aim.internal" https://aimw.duckdns.org/admin
-```
-
-### 적용 순서
-```bash
-# 1. k8s-control: 확인 결과 (12-17)
-#    Gateway listener: http 80 HTTP (hostname 없음), https 443 HTTPS aimw.duckdns.org
-#    cnc-wearpoint-route: parentRefs Gateway만(sectionName 없음), backendRefs Service frontend:80
-#    → admin-vpn-route.yaml은 sectionName http, backend frontend:80
-K="sudo kubectl --kubeconfig /etc/kubernetes/admin.conf"
-$K -n cnc-wearpoint get httproute cnc-wearpoint-route -o jsonpath='{.spec.hostnames}{"\n"}'
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: admin.aim.internal' http://10.10.3.50:31302/   # 적용 전 값 기록
-
-# 2. k8s-control: 적용 (먼저 dry-run)
-$K apply --dry-run=server -f admin-vpn-route.yaml
-$K apply -f admin-vpn-route.yaml
-$K -n cnc-wearpoint get httproute admin-vpn-route -o jsonpath='{.status.parents[*].conditions[*].type}{"\n"}'   # Accepted ResolvedRefs
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: admin.aim.internal' http://10.10.3.50:31302/admin           # 200
-
-# 3. server-dns (제어 노드, sudo 없이)
-cd ~/aim-vpn-ansible && git pull
-ansible-playbook -i ansible/inventory-all.ini ansible/proxy.yml --check --diff
-ansible-playbook -i ansible/inventory-all.ini ansible/proxy.yml
-ansible-playbook -i ansible/inventory-all.ini ansible/dns.yml
-```
-
-### 확인
-```bash
-# server-ci
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: admin.aim.internal' http://10.10.2.12/admin   # 200
-# PC (VPN)
-curl.exe -s -o NUL -w "%{http_code}`n" http://admin.aim.internal/admin                            # 200
-curl.exe -s -o NUL -w "%{http_code}`n" https://aimw.duckdns.org/admin                             # 404
-```
-
-### 참고
-- 기존 공개 라우트·서비스는 바꾸지 않는다. 공개 사이트 응답이 그대로인지(`https://aimw.duckdns.org/` 200) 함께 확인
-- 화면만 막은 것이다. Keycloak 연동 때 관리자 API는 `aim-admin` 토큰 + VPN 출발지로 제한한다
+처음에는 `http://admin.aim.internal/admin`을 따로 두려 했지만, 같은 날 공개 주소와 같은 `https://aimw.duckdns.org/admin`을 쓰는 방식으로 바꿨다. 지금 방식은 [admin-access.md](admin-access.md), VPN 전용으로 정한 이유는 [network-faq.md](network-faq.md) 3장에 있다.
