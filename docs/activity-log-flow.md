@@ -154,7 +154,7 @@ def list_audit_logs(...):
     return {"logs": logs}
 ```
 
-- `list_logs()`: 표를 최신순으로 읽고, `source_ip`가 10.10.1.77이면 `via_vpn: true`.
+- `list_logs()`: 표를 최신순으로 읽고, `source_ip`가 VPN 서버 주소면 `via_vpn: true`. 주소는 환경 변수 `AUDIT_VPN_SOURCE_IPS`에서 읽고, 없으면 10.10.1.77 하나다. **VPN Secondary(10.10.1.101)로 들어온 기록은 지금 "(VPN)" 표시가 붙지 않는다**([vpn-ha.md](vpn-ha.md) 10장).
 - `user_names.resolve()`: aim-backend 서비스 계정으로 Keycloak `GET /users/{UUID}` → `username`. 5분 캐시, 한 번에 최대 50명. 탈퇴·실패는 None.
 - 서비스 계정에 realm-management `view-users` 권한이 필요(없으면 403 → 아이디 대신 UUID 앞 8자리).
 
@@ -162,7 +162,7 @@ def list_audit_logs(...):
 
 - `adminApi.listAudit()` → `auditList()`(frontend/src/utils/auditLogs.js)로 정리 → 표.
 - 처리자: 아이디, 없으면 UUID 앞 8자리, 토큰 없던 요청은 "익명".
-- 출발지: `59.11.x.x` / VPN이면 `10.10.1.77 (VPN)`.
+- 출발지: `59.11.x.x` / VPN이면 `10.10.1.77 (VPN)`. 12-24부터 화면에서는 이 칸을 숨겼다. DB에는 그대로 남는다.
 - 대상 `#331`을 누르면 `GET /api/admin/measurements/331`로 추론 상세 팝업.
 
 ## 자주 받는 질문

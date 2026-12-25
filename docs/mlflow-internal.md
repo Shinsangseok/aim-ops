@@ -11,8 +11,8 @@
 | 5. MLflow env `MLFLOW_SERVER_CORS_ALLOWED_ORIGINS` (aim-deploy) | 브라우저 Runs 정상 (아래 "INTERNAL_ERROR" 기록) |
 | 확인 (PC, VPN) | `nslookup mlflow.aim.internal` → 서버 10.10.2.16, 답 10.10.2.12 / `http://mlflow.aim.internal/health` 200 |
 
-- 누가 쓸 수 있나: **VPN 설정에 `DNS = 10.10.2.16`이 있는 사람 전원.** 없는 사람은 그 한 줄 추가. VPN 밖(인터넷)에서는 이름도 안 풀리고 길도 없다.
-- server-dns 자신에서 확인할 때는 `nslookup mlflow.aim.internal 127.0.0.1`처럼 **127.0.0.1을 지정**한다. server-dns 서버 자체는 NHN 기본 DNS를 쓰기 때문에 그냥 물으면 못 찾는다.
+- 누가 쓸 수 있나: **VPN 설정에 내부 DNS(`DNS = 10.10.2.16, 10.10.2.81`)가 있는 사람 전원.** 없는 사람은 그 한 줄 추가([onboarding.md](onboarding.md)). VPN 밖(인터넷)에서는 이름도 안 풀리고 길도 없다.
+- server-dns 자신에서도 `nslookup mlflow.aim.internal`로 바로 확인할 수 있다. 12-22부터 이 서버도 우리 DNS를 쓴다([dns-client.md](dns-client.md)). 그 전에는 127.0.0.1을 지정해야 했다.
 
 ```
 PC(VPN) → mlflow.aim.internal → server-ci Nginx :80 → worker 4대 :32621 (NodePort) → MLflow Pod :5000
@@ -168,7 +168,7 @@ aim-deploy `k8s/mlflow-k8s.yaml`에서 env 항목(name·value) 삭제 → 커밋
 
 ### 요청이 가는 길
 ```
-PC(VPN) ─① 이름 묻기─▶ BIND(server-dns 10.10.2.16): "mlflow.aim.internal = 10.10.2.12"
+PC(VPN) ─① 이름 묻기─▶ 내부 DNS(평소 server-dns 10.10.2.16): "mlflow.aim.internal = 10.10.2.12"
 PC ─② http://mlflow.aim.internal (80번)─▶ server-ci Nginx 10.10.2.12:80
 Nginx ─③ 포트·Host 바꿔서─▶ 워커 노드 :32621 (NodePort, 4대 중 살아 있는 곳)
 워커 ─④ k8s 내부 전달─▶ MLflow Pod :5000
